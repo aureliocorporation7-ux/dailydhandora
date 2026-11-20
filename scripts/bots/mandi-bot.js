@@ -129,7 +129,7 @@ async function processRawMandiData(rawHeadline, rawBody, sourceUrl, settings, en
         if (settings.enableImageGen && settings.enableAI) {
             imageUrl = await imageGen.generateImage(`Busy indian grain market, sacks of crops, farmers trading, realistic, 4k`);
         } else {
-            imageUrl = getCategoryFallback('Mandi Bhav');
+            imageUrl = getCategoryFallback('Mandi Bhav', aiData?.headline);
         }
     }
 

@@ -159,7 +159,7 @@ async function run() {
                 tags: [...(f.tags || []), category, 'Rajasthan'],
                 category: category,
                 sourceUrl: officialLink,
-                imageUrl: getCategoryFallback(category),
+                imageUrl: getCategoryFallback(category, finalHeadline),
                 status: settings.articleStatus,
                 author: 'SchemeBot'
             };

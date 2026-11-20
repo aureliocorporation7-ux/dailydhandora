@@ -143,7 +143,7 @@ async function getImageWithFallback(category, headline, imagePrompt, settings = 
     // Priority 2: Stock Image (if category has real images) - ALWAYS AVAILABLE
     if (stockLib.hasStockImages(category)) {
         console.log(`     📷 [P2] Using Stock Image for: ${category}`);
-        const stockUrl = stockLib.getCategoryFallback(category);
+        const stockUrl = stockLib.getCategoryFallback(category, headline);
         return { url: stockUrl, type: 'stock' };
     }
     console.log(`     ⚠️ [P2] No stock images for: ${category}`);
@@ -183,7 +183,7 @@ async function getImageWithFallback(category, headline, imagePrompt, settings = 
 
     // Final Fallback: Default stock image - ALWAYS AVAILABLE
     console.log(`     📷 [Fallback] Using default stock image`);
-    return { url: stockLib.getCategoryFallback('default'), type: 'fallback' };
+    return { url: stockLib.getCategoryFallback('default', headline), type: 'fallback' };
 }
 
 module.exports = { generateImage, uploadToImgBB, getImageWithFallback };

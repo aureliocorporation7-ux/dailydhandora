@@ -7,7 +7,7 @@ import { getCategoryFallback } from '@/lib/stockImages';
 
 export default function ArticleCard({ article, index, isFeatured = false, priority = false }) {
   const [timeAgo, setTimeAgo] = useState('');
-  const [imgSrc, setImgSrc] = useState(article.imageUrl || getCategoryFallback(article.category));
+  const [imgSrc, setImgSrc] = useState(article.imageUrl || getCategoryFallback(article.category, article.headline));
   const [hasTriedFallback, setHasTriedFallback] = useState(false);
 
   // 🧠 SMART UI: Determine if image is a card (has text baked in)
@@ -44,7 +44,7 @@ export default function ArticleCard({ article, index, isFeatured = false, priori
 
   const handleError = () => {
     if (!hasTriedFallback) {
-      setImgSrc(getCategoryFallback(article.category));
+      setImgSrc(getCategoryFallback(article.category, article.headline));
       setHasTriedFallback(true);
     } else {
       setImgSrc('https://placehold.co/600x400/000000/FFFFFF/png?text=Image+Not+Found');

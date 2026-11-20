@@ -388,7 +388,7 @@ async function processOrder(order, settings) {
     }
 
     // Get a fallback image based on category
-    const imageUrl = getCategoryFallback(targetCategory);
+    const imageUrl = getCategoryFallback(targetCategory, aiData.headline);
 
     // Prepare article data
     const articleData = {
