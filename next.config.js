@@ -46,7 +46,58 @@ const nextConfig = {
 const withPWA = require('@ducanh2912/next-pwa').default({
   dest: 'public',
   // disable: process.env.NODE_ENV === 'development',
+  publicExcludes: [
+    '!noprecache/**/*',
+    '!icon-512x512.png',
+    '!icon-512x512.webp',
+    '!icon-192x192.png',
+    '!logo-512.webp',
+    '!firebase-messaging-sw.js',
+  ],
   workboxOptions: {
+    exclude: [
+      /\.map$/,
+      /^manifest.*\.js$/,
+      /static\/media\/.*(?<!\.p)\.woff2$/,
+      /static\/chunks\/app\/api\//,
+      /static\/chunks\/app\/admin\//,
+      /static\/chunks\/next\/dist\/client\/components\/builtin\//,
+    ],
+    manifestTransforms: [
+      async (manifestEntries, compilation) => {
+        const adminOnlyFiles = new Set();
+        if (compilation && compilation.entrypoints) {
+          const fileUsage = new Map();
+          for (const [name, entrypoint] of compilation.entrypoints.entries()) {
+            const isAdmin = name.includes('/admin/') || name === 'app/admin/page';
+            const files = entrypoint.getFiles ? entrypoint.getFiles() : [];
+            for (const file of files) {
+              const usage = fileUsage.get(file) || { admin: false, nonAdmin: false };
+              if (isAdmin) usage.admin = true;
+              else usage.nonAdmin = true;
+              fileUsage.set(file, usage);
+            }
+          }
+          for (const [file, usage] of fileUsage.entries()) {
+            if (usage.admin && !usage.nonAdmin) {
+              adminOnlyFiles.add(file);
+            }
+          }
+        }
+        return {
+          manifest: manifestEntries.filter((entry) => {
+            const normalizedUrl = entry.url.replace('/_next//', '/_next/');
+            for (const file of adminOnlyFiles) {
+              if (normalizedUrl.endsWith('/' + file) || normalizedUrl.endsWith(file)) {
+                return false;
+              }
+            }
+            return true;
+          }),
+          warnings: [],
+        };
+      },
+    ],
     runtimeCaching: [
       // 📰 ARTICLE PAGES - Offline Support (50 articles)
       {

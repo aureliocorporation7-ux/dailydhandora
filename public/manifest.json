@@ -15,9 +15,9 @@
             "purpose": "any"
         },
         {
-            "src": "/icon-512x512.png",
+            "src": "/icon-512x512.webp",
             "sizes": "512x512",
-            "type": "image/png",
+            "type": "image/webp",
             "purpose": "any"
         },
         {
@@ -27,9 +27,9 @@
             "purpose": "maskable"
         },
         {
-            "src": "/icon-512x512.png",
+            "src": "/icon-512x512.webp",
             "sizes": "512x512",
-            "type": "image/png",
+            "type": "image/webp",
             "purpose": "maskable"
         }
     ]
