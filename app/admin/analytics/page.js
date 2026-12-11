@@ -117,7 +117,9 @@ export default function AnalyticsDashboard() {
     useEffect(() => {
         if (!autoRefresh) return;
         const timer = setInterval(() => {
-            fetchData(range, false);
+            if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+                fetchData(range, false);
+            }
         }, 30000);
         return () => clearInterval(timer);
     }, [autoRefresh, range, fetchData]);

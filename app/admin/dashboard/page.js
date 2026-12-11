@@ -88,8 +88,11 @@ function DashboardContent() {
 
   useEffect(() => {
     fetchSettings();
-    fetchArticles();
     fetchStats();
+  }, []);
+
+  useEffect(() => {
+    fetchArticles();
   }, [filter, categoryFilter]);
 
   const fetchSettings = async () => {

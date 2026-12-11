@@ -1,10 +1,10 @@
 import { db } from '@/lib/firebase';
+import { getOrSetCache } from '@/lib/serverCache';
 import Link from 'next/link';
 import Image from 'next/image';
 import ArticleCard from '../components/ArticleCard';
 
-export const dynamic = 'force-dynamic';
-export const revalidate = 120; // 2 minutes cache
+export const revalidate = 120; // 2 minutes ISR cache
 
 const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || 'https://dailydhandora.in';
 
@@ -53,27 +53,29 @@ export const metadata = {
 async function getMandiArticles() {
   if (!db) return [];
   try {
-    const snapshot = await db.collection('articles')
-      .where('status', '==', 'published')
-      .where('category', 'in', ['मंडी भाव', 'Mandi Bhav'])
-      .orderBy('createdAt', 'desc')
-      .limit(20)
-      .get();
+    return await getOrSetCache('page:mandi-bhav', 2 * 60 * 1000, async () => {
+      const snapshot = await db.collection('articles')
+        .where('status', '==', 'published')
+        .where('category', 'in', ['मंडी भाव', 'Mandi Bhav'])
+        .orderBy('createdAt', 'desc')
+        .limit(20)
+        .get();
 
-    return snapshot.docs.map(doc => {
-      const data = doc.data();
-      return {
-        id: doc.id,
-        headline: data.headline || 'मंडी भाव अपडेट',
-        imageUrl: data.imageUrl || '',
-        category: data.category || 'मंडी भाव',
-        imageType: data.imageType || 'clean',
-        views: data.views || 0,
-        createdAt: data.createdAt?.toDate ? data.createdAt.toDate().toISOString() : (data.createdAt || new Date().toISOString()),
-        publishedAt: data.publishedAt?.toDate ? data.publishedAt.toDate().toISOString() : (data.publishedAt || null),
-        updatedAt: data.updatedAt?.toDate ? data.updatedAt.toDate().toISOString() : (data.updatedAt || null),
-        audioGeneratedAt: data.audioGeneratedAt?.toDate ? data.audioGeneratedAt.toDate().toISOString() : (data.audioGeneratedAt || null),
-      };
+      return snapshot.docs.map(doc => {
+        const data = doc.data();
+        return {
+          id: doc.id,
+          headline: data.headline || 'मंडी भाव अपडेट',
+          imageUrl: data.imageUrl || '',
+          category: data.category || 'मंडी भाव',
+          imageType: data.imageType || 'clean',
+          views: data.views || 0,
+          createdAt: data.createdAt?.toDate ? data.createdAt.toDate().toISOString() : (data.createdAt || new Date().toISOString()),
+          publishedAt: data.publishedAt?.toDate ? data.publishedAt.toDate().toISOString() : (data.publishedAt || null),
+          updatedAt: data.updatedAt?.toDate ? data.updatedAt.toDate().toISOString() : (data.updatedAt || null),
+          audioGeneratedAt: data.audioGeneratedAt?.toDate ? data.audioGeneratedAt.toDate().toISOString() : (data.audioGeneratedAt || null),
+        };
+      });
     });
   } catch (error) {
     console.error('Error fetching mandi articles:', error);

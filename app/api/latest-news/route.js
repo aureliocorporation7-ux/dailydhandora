@@ -1,4 +1,5 @@
 import { db } from '@/lib/firebase';
+import { getOrSetCache } from '@/lib/serverCache';
 import { NextResponse } from 'next/server';
 
 export const dynamic = 'force-dynamic'; // Ensure this endpoint is not statically cached at build time
@@ -41,10 +42,12 @@ export async function GET(request) {
     const protocol = request.headers.get('x-forwarded-proto') || 'https';
     const baseUrl = `${protocol}://${host}`;
 
-    // Fetch traffic target setting from settings/global
-    const settingsDoc = await db.collection('settings').doc('global').get();
-    const settings = settingsDoc.exists ? settingsDoc.data() : {};
-    const sendTrafficToWebsite = settings.sendTrafficToWebsite || false;
+    // Fetch traffic target setting from settings/global (cached 2m)
+    const sendTrafficToWebsite = await getOrSetCache('settings:trafficTarget', 2 * 60 * 1000, async () => {
+      const settingsDoc = await db.collection('settings').doc('global').get();
+      const settings = settingsDoc.exists ? settingsDoc.data() : {};
+      return settings.sendTrafficToWebsite || false;
+    });
 
     // Helper to transform doc to news object
     const transformDoc = (doc) => {
@@ -72,38 +75,23 @@ export async function GET(request) {
       };
     };
 
-    // Helper to fetch articles for a specific category
+    // Helper to fetch articles for a specific category (cached 2m per category)
     const fetchCategory = async (hindiCategory, categoryKey) => {
       try {
-        let snapshot;
-
-        if (categoryKey === 'news') {
-          // STANDARD QUERY: Now that DB is standardized, we search for the exact category.
-          snapshot = await db.collection('articles')
-            .where('category', '==', 'नागौर न्यूज़')
-            .where('status', '==', 'published')
-            .orderBy('createdAt', 'desc')
-            .limit(fetchLimit)
-            .get();
-
-          console.log(`[API] ✅ Query 'Nagaur News': Found ${snapshot.size} docs.`);
-
-        } else {
-          // Standard Query for single-variation categories
-          snapshot = await db.collection('articles')
+        return await getOrSetCache(`latest-news:${categoryKey}:${baseUrl}:${sendTrafficToWebsite}`, 2 * 60 * 1000, async () => {
+          const snapshot = await db.collection('articles')
             .where('category', '==', hindiCategory)
             .where('status', '==', 'published')
             .orderBy('createdAt', 'desc')
             .limit(fetchLimit)
             .get();
-        }
 
-        if (!snapshot.empty) {
-          return snapshot.docs.map(transformDoc);
-        }
+          if (!snapshot.empty) {
+            return snapshot.docs.map(transformDoc);
+          }
 
-        console.log(`[API] ⚠️ No articles found for "${hindiCategory}"`);
-        return [];
+          return [];
+        });
       } catch (err) {
         console.error(`[API] Error fetching "${hindiCategory}":`, err.message);
         return [];

@@ -1,7 +1,7 @@
 const { db } = require('../lib/firebase');
+const { getOrSetCache } = require('../lib/serverCache');
 
-export const dynamic = 'force-dynamic';
-export const revalidate = 0;
+export const revalidate = 3600; // Cache sitemap for 1 hour
 
 export default async function sitemap() {
   // Dynamic base URL - works on any domain (Render, Vercel, custom)
@@ -20,19 +20,22 @@ export default async function sitemap() {
   }
 
   try {
-    const snapshot = await db
-      .collection('articles')
-      .where('status', '==', 'published')
-      .orderBy('createdAt', 'desc')
-      .limit(500)
-      .get();
+    const articles = await getOrSetCache('sitemap:articles', 30 * 60 * 1000, async () => {
+      const snapshot = await db
+        .collection('articles')
+        .where('status', '==', 'published')
+        .orderBy('createdAt', 'desc')
+        .limit(500)
+        .select('createdAt')
+        .get();
 
-    const articles = snapshot.docs.map(doc => ({
-      url: `${baseUrl}/article/${doc.id}`,
-      lastModified: doc.data().createdAt?.toDate ? doc.data().createdAt.toDate() : new Date(),
-      changeFrequency: 'daily',
-      priority: 0.8,
-    }));
+      return snapshot.docs.map(doc => ({
+        url: `${baseUrl}/article/${doc.id}`,
+        lastModified: doc.data().createdAt?.toDate ? doc.data().createdAt.toDate() : new Date(),
+        changeFrequency: 'daily',
+        priority: 0.8,
+      }));
+    });
 
     const staticPages = [
       {

@@ -11,10 +11,10 @@ export default function GoogleAdsScript() {
     const [enabled, setEnabled] = useState(false);
 
     useEffect(() => {
-        // Fetch Google Ads settings from API
+        // Fetch Google Ads settings from cached public API
         async function fetchSettings() {
             try {
-                const res = await fetch('/api/admin/settings');
+                const res = await fetch('/api/settings/public');
                 const data = await res.json();
                 if (data.googleAdsId && data.googleAdsEnabled) {
                     setAdsId(data.googleAdsId);

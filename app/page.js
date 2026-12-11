@@ -1,4 +1,5 @@
 import { db } from '@/lib/firebase';
+import { getOrSetCache } from '@/lib/serverCache';
 import ArticleCard from './components/ArticleCard';
 import TrendingSection from './components/TrendingSection';
 
@@ -6,26 +7,28 @@ export const revalidate = 120; // ISR: Cache for 2 minutes, then revalidate in b
 
 async function getArticles() {
   try {
-    const snapshot = await db.collection('articles')
-      .where('status', '==', 'published')
-      .orderBy('createdAt', 'desc')
-      .limit(20)
-      .get();
+    return await getOrSetCache('home:articles', 2 * 60 * 1000, async () => {
+      const snapshot = await db.collection('articles')
+        .where('status', '==', 'published')
+        .orderBy('createdAt', 'desc')
+        .limit(20)
+        .get();
 
-    const newsData = snapshot.docs.map(doc => {
-      const data = doc.data();
-      return {
-        id: doc.id,
-        ...data,
-        createdAt: data.createdAt ? (data.createdAt.toDate ? data.createdAt.toDate().toISOString() : new Date(data.createdAt).toISOString()) : null,
-        publishedAt: data.publishedAt ? (data.publishedAt.toDate ? data.publishedAt.toDate().toISOString() : new Date(data.publishedAt).toISOString()) : null,
-        updatedAt: data.updatedAt ? (data.updatedAt.toDate ? data.updatedAt.toDate().toISOString() : new Date(data.updatedAt).toISOString()) : null,
-        audioGeneratedAt: data.audioGeneratedAt ? (data.audioGeneratedAt.toDate ? data.audioGeneratedAt.toDate().toISOString() : new Date(data.audioGeneratedAt).toISOString()) : null,
-      };
+      const newsData = snapshot.docs.map(doc => {
+        const data = doc.data();
+        return {
+          id: doc.id,
+          ...data,
+          createdAt: data.createdAt ? (data.createdAt.toDate ? data.createdAt.toDate().toISOString() : new Date(data.createdAt).toISOString()) : null,
+          publishedAt: data.publishedAt ? (data.publishedAt.toDate ? data.publishedAt.toDate().toISOString() : new Date(data.publishedAt).toISOString()) : null,
+          updatedAt: data.updatedAt ? (data.updatedAt.toDate ? data.updatedAt.toDate().toISOString() : new Date(data.updatedAt).toISOString()) : null,
+          audioGeneratedAt: data.audioGeneratedAt ? (data.audioGeneratedAt.toDate ? data.audioGeneratedAt.toDate().toISOString() : new Date(data.audioGeneratedAt).toISOString()) : null,
+        };
+      });
+
+      console.log(`✅ Homepage fetched ${newsData.length} articles.`);
+      return newsData;
     });
-
-    console.log(`✅ Homepage fetched ${newsData.length} articles.`);
-    return newsData;
   } catch (error) {
     console.error('Error fetching articles:', error);
     return [];
@@ -34,10 +37,12 @@ async function getArticles() {
 
 async function getPublicSettings() {
   try {
-    const doc = await db.collection('settings').doc('global').get();
-    return {
-      showViewCounts: doc.exists ? (doc.data().showViewCounts !== false) : true
-    };
+    return await getOrSetCache('settings:showViewCounts', 2 * 60 * 1000, async () => {
+      const doc = await db.collection('settings').doc('global').get();
+      return {
+        showViewCounts: doc.exists ? (doc.data().showViewCounts !== false) : true
+      };
+    });
   } catch (error) {
     console.error('Error fetching settings:', error);
     return { showViewCounts: true }; // Default to showing views

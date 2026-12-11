@@ -44,8 +44,12 @@ export default function ActivityFeed() {
 
     useEffect(() => {
         fetchActivities();
-        // Auto-refresh every 30 seconds
-        const interval = setInterval(fetchActivities, 30000);
+        // Poll every 5 minutes only while the browser tab is active
+        const interval = setInterval(() => {
+            if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+                fetchActivities();
+            }
+        }, 300000);
         return () => clearInterval(interval);
     }, []);
 
@@ -134,7 +138,7 @@ export default function ActivityFeed() {
 
             {/* Footer */}
             <div className="p-2 border-t border-white/5 text-center">
-                <span className="text-[10px] text-slate-600">Auto-refreshes every 30s</span>
+                <span className="text-[10px] text-slate-600">Refreshes every 5m while tab is active</span>
             </div>
         </div>
     );

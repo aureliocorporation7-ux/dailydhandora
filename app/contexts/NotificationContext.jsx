@@ -1,8 +1,6 @@
 'use client';
 
-import { createContext, useContext, useState, useEffect } from 'react';
-import { collection, query, orderBy, limit, onSnapshot, where } from 'firebase/firestore'; // Import 'where'
-import { db } from '@/lib/firebase-client'; 
+import { createContext, useContext, useState, useEffect, useCallback } from 'react';
 
 const NotificationContext = createContext();
 
@@ -27,48 +25,45 @@ export function NotificationProvider({ children }) {
     setIsLoading(false);
   }, []);
 
-  // Subscribe to real-time article updates
+  const fetchRecentNotifications = useCallback(async (lastSeen) => {
+    try {
+      const res = await fetch('/api/notifications/recent');
+      if (!res.ok) return;
+      const data = await res.json();
+      const unread = [];
+
+      (data.articles || []).forEach((item) => {
+        const articleDate = item.createdAt ? new Date(item.createdAt) : null;
+        if (articleDate && !Number.isNaN(articleDate.getTime()) && articleDate > lastSeen) {
+          unread.push({
+            ...item,
+            createdAt: articleDate,
+            isUnread: true,
+          });
+        }
+      });
+
+      setNotifications(unread);
+      setUnreadCount(unread.length);
+    } catch (error) {
+      console.error('Notification fetch error:', error);
+    }
+  }, []);
+
+  // Poll server-cached endpoint instead of opening a live Firestore onSnapshot per visitor
   useEffect(() => {
     if (!lastSeenTimestamp || isLoading) return;
 
-    const articlesRef = collection(db, 'articles');
-    const q = query(
-      articlesRef,
-      where('status', '==', 'published'), // Filter by published status
-      orderBy('createdAt', 'desc'),
-      limit(20)
-    );
+    fetchRecentNotifications(lastSeenTimestamp);
 
-    const unsubscribe = onSnapshot(
-      q,
-      (snapshot) => {
-        const articles = [];
-        const lastSeen = lastSeenTimestamp;
-
-        snapshot.forEach((doc) => {
-          const data = doc.data();
-          const articleDate = data.createdAt?.toDate();
-
-          if (articleDate && articleDate > lastSeen) {
-            articles.push({
-              id: doc.id,
-              ...data,
-              createdAt: articleDate,
-              isUnread: true,
-            });
-          }
-        });
-
-        setNotifications(articles);
-        setUnreadCount(articles.length);
-      },
-      (error) => {
-        console.error('Notification snapshot error:', error);
+    const interval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        fetchRecentNotifications(lastSeenTimestamp);
       }
-    );
+    }, 300000);
 
-    return () => unsubscribe();
-  }, [lastSeenTimestamp, isLoading]);
+    return () => clearInterval(interval);
+  }, [lastSeenTimestamp, isLoading, fetchRecentNotifications]);
 
   const markAllAsRead = () => {
     if (typeof window === 'undefined') return;

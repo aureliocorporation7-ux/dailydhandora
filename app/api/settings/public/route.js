@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/firebase';
+import { getOrSetCache } from '@/lib/serverCache';
 
 /**
  * 🌐 PUBLIC SETTINGS API
@@ -8,22 +9,26 @@ import { db } from '@/lib/firebase';
  */
 export async function GET() {
     try {
-        const doc = await db.collection('settings').doc('global').get();
+        const data = await getOrSetCache('settings:public', 2 * 60 * 1000, async () => {
+            const doc = await db.collection('settings').doc('global').get();
+            const docData = doc.exists ? doc.data() : {};
 
-        // Only expose safe, non-sensitive settings
-        const data = {
-            showViewCounts: doc.exists ? (doc.data().showViewCounts !== false) : true,
-            googleAdsEnabled: doc.exists ? (doc.data().googleAdsEnabled || false) : false,
-        };
+            // Only expose safe, non-sensitive settings
+            return {
+                showViewCounts: docData.showViewCounts !== false,
+                googleAdsEnabled: docData.googleAdsEnabled || false,
+                googleAdsId: docData.googleAdsId || '',
+            };
+        });
 
-        // Cache for 60 seconds to reduce DB reads
+        // Cache in browser & CDN for 2 minutes to minimize DB reads and Render bandwidth
         return NextResponse.json(data, {
             headers: {
-                'Cache-Control': 'public, s-maxage=60, stale-while-revalidate=120'
+                'Cache-Control': 'public, max-age=120, s-maxage=120, stale-while-revalidate=120'
             }
         });
     } catch (error) {
         console.error('[Public Settings] Error:', error.message);
-        return NextResponse.json({ showViewCounts: true, googleAdsEnabled: false });
+        return NextResponse.json({ showViewCounts: true, googleAdsEnabled: false, googleAdsId: '' });
     }
 }

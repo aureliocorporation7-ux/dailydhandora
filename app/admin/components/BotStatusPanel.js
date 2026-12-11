@@ -38,8 +38,12 @@ export default function BotStatusPanel({ onForceRun }) {
 
     useEffect(() => {
         fetchStatus();
-        // Auto-refresh every 60 seconds
-        const interval = setInterval(fetchStatus, 60000);
+        // Auto-refresh every 5 minutes only while tab is visible
+        const interval = setInterval(() => {
+            if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+                fetchStatus();
+            }
+        }, 300000);
         return () => clearInterval(interval);
     }, []);
 

@@ -1,10 +1,10 @@
 import ArticleGrid from '@/app/components/ArticleGrid';
 import Link from 'next/link';
-import { headers } from 'next/headers';
+import { db } from '@/lib/firebase';
+import { getOrSetCache } from '@/lib/serverCache';
 
-// Force dynamic rendering
-export const dynamic = 'force-dynamic';
-export const revalidate = 0;
+// Cache category pages for 2 minutes via ISR + in-memory cache
+export const revalidate = 120;
 
 const categoryMapping = {
   'schemes': 'सरकारी योजना',
@@ -53,50 +53,37 @@ const apiCategoryMap = {
 
 async function getCategoryArticles(slug) {
   const hindiCategory = categoryMapping[slug];
-  const apiCategory = apiCategoryMap[slug];
 
-  console.log(`[Category Page] Slug: "${slug}", Hindi: "${hindiCategory}", API Key: "${apiCategory}"`);
-
-  if (!hindiCategory || !apiCategory) {
-    console.log('[Category Page] ❌ No mapping found for slug');
+  if (!hindiCategory || !db) {
     return [];
   }
 
   try {
-    // Get host from headers for internal API call
-    const headersList = await headers();
-    const host = headersList.get('host') || 'localhost:3000';
-    const protocol = headersList.get('x-forwarded-proto') || 'http';
+    return await getOrSetCache(`category:${slug}`, 2 * 60 * 1000, async () => {
+      const snapshot = await db.collection('articles')
+        .where('category', '==', hindiCategory)
+        .where('status', '==', 'published')
+        .orderBy('createdAt', 'desc')
+        .limit(20)
+        .get();
 
-    const apiUrl = `${protocol}://${host}/api/latest-news?category=${apiCategory}&perCategory=20`;
-    console.log(`[Category Page] Fetching from API: ${apiUrl}`);
-
-    const response = await fetch(apiUrl, {
-      cache: 'no-store',
-      headers: { 'Content-Type': 'application/json' }
+      return snapshot.docs.map(doc => {
+        const data = doc.data();
+        const createdAtIso = data.createdAt?.toDate?.()?.toISOString() || new Date().toISOString();
+        return {
+          id: doc.id,
+          headline: data.headline || 'No Title',
+          imageUrl: data.imageUrl || '',
+          shareCardUrl: data.shareCardUrl || data.imageUrl || '',
+          category: data.category || hindiCategory,
+          imageType: data.imageType || 'clean',
+          createdAt: createdAtIso,
+          publishedAt: createdAtIso,
+        };
+      });
     });
-
-    if (!response.ok) {
-      console.error(`[Category Page] ❌ API returned ${response.status}`);
-      return [];
-    }
-
-    const articles = await response.json();
-    console.log(`[Category Page] ✅ API returned ${articles.length} articles`);
-
-    // Transform API response to match expected format
-    return articles.map(article => ({
-      id: article.url?.split('/').pop() || article.id,
-      headline: article.headline,
-      imageUrl: article.imageUrl,
-      shareCardUrl: article.shareCardUrl,
-      category: article.category,
-      createdAt: article.publishedAt,
-      publishedAt: article.publishedAt,
-    }));
-
   } catch (error) {
-    console.error('[Category Page] ❌ Error fetching from API:', error.message);
+    console.error(`[Category Page] Error fetching "${hindiCategory}":`, error.message);
     return [];
   }
 }

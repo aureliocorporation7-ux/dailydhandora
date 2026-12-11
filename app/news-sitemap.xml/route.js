@@ -9,9 +9,9 @@
  */
 
 import { db } from '@/lib/firebase';
+import { getOrSetCache } from '@/lib/serverCache';
 
-export const dynamic = 'force-dynamic';
-export const revalidate = 0;
+export const revalidate = 900; // 15 minutes
 
 export async function GET(request) {
     // Dynamic base URL - works on any domain
@@ -21,10 +21,6 @@ export async function GET(request) {
     const publicationName = 'DailyDhandora';
     const language = 'hi'; // Hindi
 
-    // Calculate 48 hours ago
-    const fortyEightHoursAgo = new Date();
-    fortyEightHoursAgo.setHours(fortyEightHoursAgo.getHours() - 48);
-
     try {
         if (!db) {
             console.error('[News Sitemap] Firestore not initialized');
@@ -33,30 +29,36 @@ export async function GET(request) {
             });
         }
 
-        // Fetch articles from last 48 hours
-        const snapshot = await db
-            .collection('articles')
-            .where('status', '==', 'published')
-            .where('createdAt', '>=', fortyEightHoursAgo)
-            .orderBy('createdAt', 'desc')
-            .limit(1000) // Google News allows up to 1000
-            .get();
+        const xml = await getOrSetCache(`sitemap:news:${baseUrl}`, 15 * 60 * 1000, async () => {
+            // Calculate 48 hours ago inside cache miss handler
+            const fortyEightHoursAgo = new Date();
+            fortyEightHoursAgo.setHours(fortyEightHoursAgo.getHours() - 48);
 
-        const articles = snapshot.docs.map(doc => {
-            const data = doc.data();
-            const pubDate = data.createdAt?.toDate?.() || new Date();
+            // Fetch articles from last 48 hours
+            const snapshot = await db
+                .collection('articles')
+                .where('status', '==', 'published')
+                .where('createdAt', '>=', fortyEightHoursAgo)
+                .orderBy('createdAt', 'desc')
+                .limit(200)
+                .select('headline', 'title', 'createdAt', 'category')
+                .get();
 
-            return {
-                id: doc.id,
-                title: escapeXml(data.headline || data.title || 'News Update'),
-                pubDate: pubDate.toISOString(),
-                category: escapeXml(data.category || 'News'),
-            };
-        });
+            const articles = snapshot.docs.map(doc => {
+                const data = doc.data();
+                const pubDate = data.createdAt?.toDate?.() || new Date();
 
-        console.log(`[News Sitemap] Generated with ${articles.length} articles`);
+                return {
+                    id: doc.id,
+                    title: escapeXml(data.headline || data.title || 'News Update'),
+                    pubDate: pubDate.toISOString(),
+                    category: escapeXml(data.category || 'News'),
+                };
+            });
 
-        const xml = `<?xml version="1.0" encoding="UTF-8"?>
+            console.log(`[News Sitemap] Generated with ${articles.length} articles`);
+
+            return `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
         xmlns:news="http://www.google.com/schemas/sitemap-news/0.9">
 ${articles.map(article => `  <url>
@@ -71,6 +73,7 @@ ${articles.map(article => `  <url>
     </news:news>
   </url>`).join('\n')}
 </urlset>`;
+        });
 
         return new Response(xml, {
             headers: {

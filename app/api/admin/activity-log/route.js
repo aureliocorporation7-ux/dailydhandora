@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { db } from '@/lib/firebase';
 
 // Maximum activities to return
-const MAX_ACTIVITIES = 50;
+const MAX_ACTIVITIES = 20;
 
 // GET: Fetch recent activity log
 export async function GET() {
@@ -50,17 +50,19 @@ export async function POST(request) {
 
         const docRef = await db.collection('activity_log').add(activityData);
 
-        // Optional: Clean up old activities (keep only last 500)
-        const oldActivities = await db.collection('activity_log')
-            .orderBy('timestamp', 'desc')
-            .offset(500)
-            .limit(100)
-            .get();
+        // Periodically clean up old activities (5% sampling to avoid 500 wasted offset reads on every write)
+        if (Math.random() < 0.05) {
+            const oldActivities = await db.collection('activity_log')
+                .orderBy('timestamp', 'desc')
+                .offset(500)
+                .limit(100)
+                .get();
 
-        if (!oldActivities.empty) {
-            const batch = db.batch();
-            oldActivities.forEach(doc => batch.delete(doc.ref));
-            await batch.commit();
+            if (!oldActivities.empty) {
+                const batch = db.batch();
+                oldActivities.forEach(doc => batch.delete(doc.ref));
+                await batch.commit();
+            }
         }
 
         return NextResponse.json({ success: true, id: docRef.id });
