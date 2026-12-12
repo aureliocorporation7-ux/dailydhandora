@@ -75,6 +75,40 @@ const hashText = (text) => {
   }
   return 'tts_' + Math.abs(hash).toString(36);
 };
+// Clean HTML & entities so device speechSynthesis speaks naturally
+const sanitizeSpeechText = (rawText) => {
+  if (!rawText) return '';
+  return rawText
+    .replace(/<[^>]*>?/gm, ' ')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, ' और ')
+    .replace(/&lt;|&gt;|&quot;|&#\d+;/g, ' ')
+    .replace(/https?:\/\/[^\s]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+};
+
+// Chunk text into short sentences so mobile speechSynthesis does not stall on long articles
+const splitSpeechChunks = (cleanText, maxLen = 220) => {
+  if (!cleanText) return [];
+  if (cleanText.length <= maxLen) return [cleanText];
+
+  const parts = cleanText.split(/([।?!.\n]+)/);
+  const chunks = [];
+  let current = '';
+
+  for (let i = 0; i < parts.length; i++) {
+    const piece = parts[i];
+    if ((current + piece).length > maxLen) {
+      if (current.trim()) chunks.push(current.trim());
+      current = piece;
+    } else {
+      current += piece;
+    }
+  }
+  if (current.trim()) chunks.push(current.trim());
+  return chunks;
+};
 // =====================================================
 
 export default function AudioPlayer({ text, audioUrl, articleId = null }) {
@@ -88,6 +122,8 @@ export default function AudioPlayer({ text, audioUrl, articleId = null }) {
   const containerRef = useRef(null);
   const audioRef = useRef(null);
   const objectUrlRef = useRef(null);
+  const speechCancelledRef = useRef(false);
+  const usingSpeechRef = useRef(false);
 
   // Helper to format seconds -> mm:ss
   const formatTime = (seconds) => {
@@ -138,6 +174,8 @@ export default function AudioPlayer({ text, audioUrl, articleId = null }) {
     }
 
     // 2. Stop Browser Native TTS
+    speechCancelledRef.current = true;
+    usingSpeechRef.current = false;
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
     }
@@ -151,12 +189,92 @@ export default function AudioPlayer({ text, audioUrl, articleId = null }) {
     setPlaying(false);
   };
 
+  const playLocalSpeech = () => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+      alert('Sorry, your browser does not support audio reading.');
+      return false;
+    }
+
+    const cleanText = sanitizeSpeechText(text);
+    const chunks = splitSpeechChunks(cleanText, 220);
+    if (chunks.length === 0) return false;
+
+    window.speechSynthesis.cancel();
+    speechCancelledRef.current = false;
+    usingSpeechRef.current = true;
+
+    const getHindiVoice = () => {
+      const voices = window.speechSynthesis.getVoices() || [];
+      return voices.find((v) => v.lang === 'hi-IN' || v.lang?.startsWith('hi') || v.name?.includes('Hindi')) || null;
+    };
+
+    const speakChunk = (index) => {
+      if (speechCancelledRef.current || index >= chunks.length) {
+        usingSpeechRef.current = false;
+        setPlaying(false);
+        return;
+      }
+
+      const utterance = new SpeechSynthesisUtterance(chunks[index]);
+      utterance.lang = 'hi-IN';
+      utterance.rate = 1.0;
+
+      const voice = getHindiVoice();
+      if (voice) utterance.voice = voice;
+
+      utterance.onend = () => {
+        if (!speechCancelledRef.current) {
+          speakChunk(index + 1);
+        }
+      };
+      utterance.onerror = () => {
+        usingSpeechRef.current = false;
+        setPlaying(false);
+      };
+
+      window.speechSynthesis.speak(utterance);
+    };
+
+    const startSpeaking = () => {
+      setPlaying(true);
+      speakChunk(0);
+    };
+
+    if ((window.speechSynthesis.getVoices() || []).length === 0) {
+      let started = false;
+      const runOnce = () => {
+        if (started) return;
+        started = true;
+        window.speechSynthesis.onvoiceschanged = null;
+        startSpeaking();
+      };
+      window.speechSynthesis.onvoiceschanged = runOnce;
+      // Fallback in case onvoiceschanged never fires in mobile WebViews
+      setTimeout(runOnce, 300);
+    } else {
+      startSpeaking();
+    }
+
+    return true;
+  };
+
+  const checkLocalAudioOnlySetting = async () => {
+    try {
+      const res = await fetch('/api/settings/public');
+      if (!res.ok) return false;
+      const settings = await res.json();
+      return settings?.useLocalAudioOnly === true;
+    } catch {
+      return false;
+    }
+  };
+
   const togglePlay = async () => {
     // ⏸️ PAUSE LOGIC
     if (playing) {
       if (audioRef.current) {
         audioRef.current.pause();
-      } else if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      } else if (usingSpeechRef.current && typeof window !== 'undefined' && 'speechSynthesis' in window) {
         window.speechSynthesis.pause();
       }
       setPlaying(false);
@@ -164,7 +282,7 @@ export default function AudioPlayer({ text, audioUrl, articleId = null }) {
     }
 
     // ▶️ RESUME LOGIC (If already loaded)
-    if (audioRef.current || (typeof window !== 'undefined' && window.speechSynthesis.paused && window.speechSynthesis.speaking)) {
+    if (audioRef.current || (usingSpeechRef.current && typeof window !== 'undefined' && window.speechSynthesis.paused && window.speechSynthesis.speaking)) {
       if (audioRef.current) {
         await audioRef.current.play();
       } else {
@@ -177,6 +295,13 @@ export default function AudioPlayer({ text, audioUrl, articleId = null }) {
     // ▶️ START FRESH LOGIC
     setLoading(true);
     try {
+      // Check Admin toggle (browser-cached via max-age=120, zero extra load)
+      const useLocalOnly = await checkLocalAudioOnlySetting();
+      if (useLocalOnly) {
+        playLocalSpeech();
+        return;
+      }
+
       let url;
 
       // 1. CHECK FOR PRE-GENERATED CLOUDINARY URL
@@ -206,6 +331,10 @@ export default function AudioPlayer({ text, audioUrl, articleId = null }) {
           const respType = response.headers.get('content-type') || '';
           if (respType.includes('application/json')) {
             const payload = await response.json();
+            if (payload?.localOnly) {
+              playLocalSpeech();
+              return;
+            }
             if (!payload?.audioUrl) throw new Error('Invalid cached audio response');
             url = payload.audioUrl;
           } else {
@@ -236,9 +365,6 @@ export default function AudioPlayer({ text, audioUrl, articleId = null }) {
 
       audio.onended = () => {
         setPlaying(false);
-        // We don't nullify audioRef here so user can replay from start if they want? 
-        // Or should we? Usually "Ended" means reset. 
-        // Let's reset for now to be simple.
         audioRef.current = null;
         setCurrentTime(0);
         setDuration(0);
@@ -249,42 +375,7 @@ export default function AudioPlayer({ text, audioUrl, articleId = null }) {
 
     } catch (error) {
       console.warn("⚠️ Server TTS failed, falling back to Native Browser Speech:", error.message);
-
-      // 2. FALLBACK TO NATIVE BROWSER SPEECH
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        const cleanText = text.replace(/<[^>]*>?/gm, '');
-        window.speechSynthesis.cancel();
-
-        const utterance = new SpeechSynthesisUtterance(cleanText);
-        utterance.lang = 'hi-IN';
-        utterance.rate = 1.0;
-
-        const selectVoice = () => {
-          const voices = window.speechSynthesis.getVoices();
-          const hindiVoice = voices.find(v => v.lang === 'hi-IN' || v.name.includes('Hindi'));
-          if (hindiVoice) utterance.voice = hindiVoice;
-
-          window.speechSynthesis.speak(utterance);
-          setPlaying(true);
-        };
-
-        if (window.speechSynthesis.getVoices().length === 0) {
-          window.speechSynthesis.onvoiceschanged = selectVoice;
-        } else {
-          selectVoice();
-        }
-
-        utterance.onend = () => {
-          setPlaying(false);
-          // Native speech doesn't need "Resume" ref cleanup usually
-        };
-        utterance.onpause = () => setPlaying(false);
-        utterance.onresume = () => setPlaying(true);
-        utterance.onerror = () => setPlaying(false);
-
-      } else {
-        alert("Sorry, your browser does not support audio reading.");
-      }
+      playLocalSpeech();
     } finally {
       setLoading(false);
     }
@@ -316,7 +407,7 @@ export default function AudioPlayer({ text, audioUrl, articleId = null }) {
 
       {/* 🎧 STICKY SPOTIFY-STYLE PLAYER (Bottom Fixed) */}
       {/* Show if sticky AND (playing OR audio exists/paused) */}
-      {(playing || audioRef.current || loading) && isSticky && (
+      {(playing || audioRef.current || usingSpeechRef.current || loading) && isSticky && (
         <div
           onClick={() => setIsExpanded(true)}
           className={`fixed bottom-6 left-4 right-4 lg:left-1/2 lg:-translate-x-1/2 lg:w-[600px] z-[9999] animate-in slide-in-from-bottom-5 duration-300 fade-in

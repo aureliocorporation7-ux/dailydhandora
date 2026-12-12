@@ -28,7 +28,8 @@ import {
   ChevronDown,
   Clock,
   TrendingUp,
-  Brain
+  Brain,
+  Smartphone
 } from 'lucide-react';
 import PromptEditor from '../components/PromptEditor';
 import BotStatusPanel from '../components/BotStatusPanel';
@@ -54,6 +55,7 @@ function DashboardContent() {
   const [enableAIImages, setEnableAIImages] = useState(true);
   const [audioGen, setAudioGen] = useState(true);
   const [enablePaidAudio, setEnablePaidAudio] = useState(true);
+  const [useLocalAudioOnly, setUseLocalAudioOnly] = useState(false);
   const [showViews, setShowViews] = useState(true);
   const [sendTrafficToWebsite, setSendTrafficToWebsite] = useState(false);
   const [bloggerSync, setBloggerSync] = useState(true);
@@ -105,6 +107,7 @@ function DashboardContent() {
       setEnableAIImages(data.enableAIImages !== false); // Default true
       setAudioGen(data.enableAudioGen);
       setEnablePaidAudio(data.enablePaidAudio !== false); // Default true
+      setUseLocalAudioOnly(data.useLocalAudioOnly || false);
       setShowViews(data.showViewCounts !== false);
       setSendTrafficToWebsite(data.sendTrafficToWebsite || false);
       setBloggerSync(data.enableBloggerSync !== false); // Default true
@@ -229,6 +232,21 @@ function DashboardContent() {
       });
     } catch (error) {
       setEnablePaidAudio(!newState);
+      alert('Failed to update settings');
+    }
+  };
+
+  const toggleLocalAudioOnly = async () => {
+    const newState = !useLocalAudioOnly;
+    setUseLocalAudioOnly(newState);
+    try {
+      await fetch('/api/admin/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ useLocalAudioOnly: newState }),
+      });
+    } catch (error) {
+      setUseLocalAudioOnly(!newState);
       alert('Failed to update settings');
     }
   };
@@ -587,6 +605,21 @@ function DashboardContent() {
               </span>
               <div className={`w-12 h-6 rounded-full p-0.5 transition-all duration-200 ${enablePaidAudio ? 'bg-yellow-500' : 'bg-slate-700'}`}>
                 <div className={`w-5 h-5 bg-white rounded-full shadow-md transition-transform duration-200 ${enablePaidAudio ? 'translate-x-6' : 'translate-x-0'}`} />
+              </div>
+            </button>
+
+            <button
+              onClick={toggleLocalAudioOnly}
+              className="w-full flex items-center justify-between px-4 py-4 hover:bg-white/5 rounded-xl transition-all active:scale-[0.98]"
+              aria-label={`Toggle local device audio only ${useLocalAudioOnly ? 'off' : 'on'}`}
+              title="Use mobile/browser built-in TTS only (0 bandwidth & 0 Cloudinary upload)"
+            >
+              <span className="flex items-center gap-3 text-slate-400">
+                <Smartphone size={18} />
+                Local Audio Only
+              </span>
+              <div className={`w-12 h-6 rounded-full p-0.5 transition-all duration-200 ${useLocalAudioOnly ? 'bg-emerald-500' : 'bg-slate-700'}`}>
+                <div className={`w-5 h-5 bg-white rounded-full shadow-md transition-transform duration-200 ${useLocalAudioOnly ? 'translate-x-6' : 'translate-x-0'}`} />
               </div>
             </button>
 

@@ -189,6 +189,7 @@ async function getBotSettings() {
                 enableImageGen: data.imageGenEnabled !== false,
                 enableAudioGen: data.enableAudioGen !== false, // Default true if undefined
                 enablePaidAudio: data.enablePaidAudio !== false, // Respect Paid Audio toggle
+                useLocalAudioOnly: data.useLocalAudioOnly || false,
                 enableBloggerSync: data.enableBloggerSync !== false, // 🆕 Admin toggle for Blogger
                 articleStatus: botMode === 'manual' ? 'draft' : 'published',
                 enableAI: true // Assumed true as no UI toggle exists yet
@@ -204,6 +205,7 @@ async function getBotSettings() {
         enableImageGen: true,
         enableAudioGen: true,
         enablePaidAudio: true,
+        useLocalAudioOnly: false,
         enableBloggerSync: true, // 🆕 Default: Blogger ON
         articleStatus: 'published',
         enableAI: true

@@ -244,7 +244,21 @@ export async function POST(request) {
             return NextResponse.json({ error: 'Text is required' }, { status: 400 });
         }
 
-        // 🛡️ 1. CACHE CHECK: If Audio Exists in DB, Return Cloudinary URL
+        // 🛡️ 1. CACHE CHECK: If Audio Exists in DB, Return Cloudinary URL (unless Local Audio Only mode is active)
+        let settingsPref = null;
+        try {
+            settingsPref = await getOrSetCache('tts:settings', 60 * 1000, async () => {
+                const settingsDoc = await db.collection('settings').doc('global').get();
+                return settingsDoc.exists ? settingsDoc.data() : {};
+            });
+            if (settingsPref.useLocalAudioOnly === true) {
+                console.log(`[TTS API] 📱 Local Audio Only mode active — skipping DB/server TTS & Cloudinary upload.`);
+                return NextResponse.json({ localOnly: true });
+            }
+        } catch (settingsErr) {
+            console.warn(`[TTS API] ⚠️ Early settings check failed: ${settingsErr.message}`);
+        }
+
         if (articleId) {
             try {
                 const docRef = db.collection('articles').doc(articleId);
@@ -266,23 +280,17 @@ export async function POST(request) {
             }
         }
 
-        // 🛡️ PERMISSION CHECK: Verify Admin Toggles (cached 60s)
+        // 🛡️ PERMISSION CHECK: Reuse early settingsPref
         let allowAiTts = true;
         let allowElevenLabs = true;
-        try {
-            const settings = await getOrSetCache('tts:settings', 60 * 1000, async () => {
-                const settingsDoc = await db.collection('settings').doc('global').get();
-                return settingsDoc.exists ? settingsDoc.data() : {};
-            });
-            allowAiTts = settings.enableAudioGen !== false;
-            allowElevenLabs = allowAiTts && settings.enablePaidAudio !== false;
+        if (settingsPref) {
+            allowAiTts = settingsPref.enableAudioGen !== false;
+            allowElevenLabs = allowAiTts && settingsPref.enablePaidAudio !== false;
             if (!allowAiTts) {
                 console.log(`[TTS API] 🚫 Audio Gen OFF. Using free Edge/Google TTS.`);
             } else if (!allowElevenLabs) {
                 console.log(`[TTS API] ⏭️ Paid Audio (ElevenLabs) OFF. Using Gemini/Edge/Google TTS.`);
             }
-        } catch (dbErr) {
-            console.warn(`[TTS API] ⚠️ Settings check failed, defaulting to enabled: ${dbErr.message}`);
         }
 
         // 🛡️ COMPREHENSIVE TEXT SANITIZATION FOR TTS

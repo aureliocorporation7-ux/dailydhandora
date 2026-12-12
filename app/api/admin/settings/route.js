@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/firebase';
+import { deleteCacheKeys } from '@/lib/serverCache';
 
 // GET: Fetch current bot settings
 export async function GET() {
@@ -11,6 +12,7 @@ export async function GET() {
       enableAIImages: true, // Default: AI images enabled
       enableAudioGen: true,
       enablePaidAudio: true, // Default: Paid audio (ElevenLabs) enabled
+      useLocalAudioOnly: false, // Default: Cloud/Server TTS enabled
       enableBloggerSync: true, // 🆕 Default: Blogger auto-post enabled
       googleAdsId: '',
       googleAdsEnabled: false,
@@ -26,6 +28,7 @@ export async function GET() {
         enableAIImages: docData.enableAIImages !== false, // Default true
         enableAudioGen: docData.enableAudioGen !== false,
         enablePaidAudio: docData.enablePaidAudio !== false, // Default true
+        useLocalAudioOnly: docData.useLocalAudioOnly || false,
         enableBloggerSync: docData.enableBloggerSync !== false, // 🆕 Default true
         googleAdsId: docData.googleAdsId || '', // Google AdSense Publisher ID
         googleAdsEnabled: docData.googleAdsEnabled || false,
@@ -68,6 +71,10 @@ export async function POST(request) {
       updateData.enablePaidAudio = body.enablePaidAudio;
     }
 
+    if (typeof body.useLocalAudioOnly !== 'undefined') {
+      updateData.useLocalAudioOnly = Boolean(body.useLocalAudioOnly);
+    }
+
     // 🆕 Blogger Sync toggle
     if (typeof body.enableBloggerSync !== 'undefined') {
       updateData.enableBloggerSync = body.enableBloggerSync;
@@ -92,6 +99,7 @@ export async function POST(request) {
     }
 
     await db.collection('settings').doc('global').set(updateData, { merge: true });
+    deleteCacheKeys(['settings:public', 'settings:showViewCounts', 'settings:trafficTarget', 'tts:settings']);
     return NextResponse.json({ success: true, ...updateData });
   } catch (error) {
     return NextResponse.json({ error: error.message }, { status: 500 });

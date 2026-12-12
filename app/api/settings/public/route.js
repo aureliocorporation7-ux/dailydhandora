@@ -18,6 +18,7 @@ export async function GET() {
                 showViewCounts: docData.showViewCounts !== false,
                 googleAdsEnabled: docData.googleAdsEnabled || false,
                 googleAdsId: docData.googleAdsId || '',
+                useLocalAudioOnly: docData.useLocalAudioOnly || false,
             };
         });
 
@@ -29,6 +30,6 @@ export async function GET() {
         });
     } catch (error) {
         console.error('[Public Settings] Error:', error.message);
-        return NextResponse.json({ showViewCounts: true, googleAdsEnabled: false, googleAdsId: '' });
+        return NextResponse.json({ showViewCounts: true, googleAdsEnabled: false, googleAdsId: '', useLocalAudioOnly: false });
     }
 }

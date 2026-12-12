@@ -15,6 +15,13 @@ export async function POST(req) {
         const settingsDoc = await db.collection('settings').doc('global').get();
         const settings = settingsDoc.exists ? settingsDoc.data() : {};
 
+        if (settings.useLocalAudioOnly === true) {
+            console.log(`[API] 📱 Local Audio Only mode is ON. Rejecting server/Cloudinary generation.`);
+            return NextResponse.json({
+                error: 'Local Audio Only mode is enabled in Admin Settings. Turn it off first to generate server audio.'
+            }, { status: 403 });
+        }
+
         if (settings.enableAudioGen === false) {
             console.log(`[API] ❌ Audio Gen is DISABLED in Admin Settings. Rejecting request.`);
             return NextResponse.json({
