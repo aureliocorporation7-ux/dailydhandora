@@ -5,7 +5,6 @@ const aiWriter = require('../services/ai-writer');
 const imageGen = require('../services/image-gen');
 const newsCardGen = require('../services/news-card-gen');
 const dbService = require('../services/db-service');
-const { generateAndStoreAudio } = require('../services/audio-gen');
 const { getCategoryFallback } = require('../../lib/stockImages');
 const { isFresh } = require('../../lib/dateUtils');
 const { getPrompt, fillTemplate } = require('../services/prompt-service');
@@ -679,17 +678,8 @@ async function processAndSave(rawHeadline, rawBody, sourceUrl, sourceName, setti
         // 📝 GOD-LEVEL: Log to Topic Cache (Cross-bot duplicate prevention)
         await topicCache.logTopic(cleanHeadline, 'news-bot');
 
-        // 🎙️ GENERATE AUDIO (ElevenLabs + Cloudinary)
-        // Now using the "Build-Safe" implementation with shared Firebase connection
-        try {
-            if (settings.enableAI && settings.enableAudioGen) { // Check Master Toggle
-                await generateAndStoreAudio(cleanContent, savedId);
-            } else {
-                console.log(`     🔇 [Audio] Skipped: Audio Gen is DISABLED in Settings.`);
-            }
-        } catch (audioErr) {
-            console.error(`     ⚠️ [Audio] Gen Failed: ${audioErr.message}`);
-        }
+        // 🎙️ LAZY ON-DEMAND AUDIO: Generated & cached to Cloudinary only when the first reader plays it via /api/tts
+        console.log(`     🎙️ [Audio] On-demand mode: skipping pre-generation.`);
 
         // 🔔 SEND PUSH NOTIFICATION
         try {

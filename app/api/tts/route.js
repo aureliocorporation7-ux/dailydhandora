@@ -7,6 +7,10 @@ import { GoogleGenerativeAI } from '@google/generative-ai';
 
 import { db, admin } from '@/lib/firebase';
 import { uploadBuffer } from '@/lib/cloudinary';
+import { getOrSetCache } from '@/lib/serverCache';
+
+const ttsInflightMap = globalThis.__ddTtsInflight || new Map();
+globalThis.__ddTtsInflight = ttsInflightMap;
 
 // ╔══════════════════════════════════════════════════════════════════════════════╗
 // ║  🚨🚨🚨 DO NOT MODIFY THIS SECTION - EDGE TTS IMPLEMENTATION 🚨🚨🚨          ║
@@ -193,7 +197,6 @@ const splitTextIntoChunks = (str, maxLength) => {
         }
     }
     if (currentChunk) chunks.push(currentChunk);
-    if (currentChunk) chunks.push(currentChunk);
     return chunks;
 };
 
@@ -241,12 +244,7 @@ export async function POST(request) {
             return NextResponse.json({ error: 'Text is required' }, { status: 400 });
         }
 
-        // 🛡️ 1. CACHE CHECK: If Audio Exists in DB, Serve Cloudinary URL
-        // ------------------------------------------------------------------
-        // To save bandwidth, we will fetch the URL and redirect or stream it.
-        // For simple playback, frontend can also just use the URL if we expose it.
-        // But here we return binary for consistency with existing implementation.
-        let existingAudioUrl = null;
+        // 🛡️ 1. CACHE CHECK: If Audio Exists in DB, Return Cloudinary URL
         if (articleId) {
             try {
                 const docRef = db.collection('articles').doc(articleId);
@@ -260,21 +258,32 @@ export async function POST(request) {
             }
         }
 
+        // Deduplicate concurrent generation requests for the same article
+        if (articleId && ttsInflightMap.has(articleId)) {
+            const sharedUrl = await ttsInflightMap.get(articleId);
+            if (sharedUrl) {
+                return NextResponse.json({ audioUrl: sharedUrl });
+            }
+        }
 
-        // 🛡️ PERMISSION CHECK: Verify Admin Toggle
-        // ------------------------------------------------------------------
-        let usePaidApis = true;
+        // 🛡️ PERMISSION CHECK: Verify Admin Toggles (cached 60s)
+        let allowAiTts = true;
+        let allowElevenLabs = true;
         try {
-            const settingsDoc = await db.collection('settings').doc('global').get();
-            const settings = settingsDoc.exists ? settingsDoc.data() : {};
-            if (settings.enableAudioGen === false) {
-                console.log(`[TTS API] 🚫 Admin disabled Audio Gen. SKIPPING paid APIs (Gemini/ElevenLabs). Falling back to Free Tier.`);
-                usePaidApis = false;
+            const settings = await getOrSetCache('tts:settings', 60 * 1000, async () => {
+                const settingsDoc = await db.collection('settings').doc('global').get();
+                return settingsDoc.exists ? settingsDoc.data() : {};
+            });
+            allowAiTts = settings.enableAudioGen !== false;
+            allowElevenLabs = allowAiTts && settings.enablePaidAudio !== false;
+            if (!allowAiTts) {
+                console.log(`[TTS API] 🚫 Audio Gen OFF. Using free Edge/Google TTS.`);
+            } else if (!allowElevenLabs) {
+                console.log(`[TTS API] ⏭️ Paid Audio (ElevenLabs) OFF. Using Gemini/Edge/Google TTS.`);
             }
         } catch (dbErr) {
             console.warn(`[TTS API] ⚠️ Settings check failed, defaulting to enabled: ${dbErr.message}`);
         }
-        // ------------------------------------------------------------------
 
         // 🛡️ COMPREHENSIVE TEXT SANITIZATION FOR TTS
         const cleanText = text
@@ -309,6 +318,7 @@ export async function POST(request) {
             .trim();
 
         console.log(`🎙️ [TTS API] Sanitized text length: ${cleanText.length} chars`);
+        const synthesizeAndCache = async () => {
         let buffer = null;
 
 
@@ -316,7 +326,7 @@ export async function POST(request) {
         // 0. 💎 PRIORITY: GEMINI NATIVE AUDIO (Flash Preview)
         // -----------------------------------------------------
         const AUDIO_API_KEY = process.env.AUDIO_API;
-        if (usePaidApis && AUDIO_API_KEY) {
+        if (allowAiTts && AUDIO_API_KEY) {
             try {
                 const genAI = new GoogleGenerativeAI(AUDIO_API_KEY);
                 const model = genAI.getGenerativeModel({
@@ -363,7 +373,7 @@ export async function POST(request) {
             const ELEVEN_KEY = process.env.ELEVENLABS_API_KEY;
             const VOICE_ID = process.env.ELEVENLABS_VOICE_ID || "56AoDkrOh6qfVPDXZ7Pt";
 
-            if (usePaidApis && ELEVEN_KEY) {
+            if (allowElevenLabs && ELEVEN_KEY) {
                 try {
                     // Chunk size of 2000 is safe
                     const chunks = splitTextIntoChunks(cleanText, 2000);
@@ -473,45 +483,64 @@ export async function POST(request) {
             throw new Error("All Server TTS services failed.");
         }
 
-        // 🛡️ 3. SAVE TO CLOUDINARY & DB (Only if Paid API was used or just always for consistency)
-        // Ideally, we only save high-quality audio. Everyone gets saved to avoid re-generation.
+        // 🛡️ 3. UPLOAD TO CLOUDINARY & SERVE FROM CDN (Zero Render audio bandwidth)
         if (articleId && buffer) {
-            // We do this asynchronously to not block the response speed
-            (async () => {
-                try {
-                    console.log(`[TTS API] 💾 Uploading audio cache for ${articleId}...`);
-                    const cloudUrl = await uploadBuffer(buffer, 'news_audio');
-                    if (cloudUrl) {
-                        await db.collection('articles').doc(articleId).update({
-                            audioUrl: cloudUrl,
-                            audioGeneratedAt: admin.firestore.FieldValue.serverTimestamp()
-                        });
-                        try {
-                            revalidatePath(`/article/${articleId}`);
-                        } catch (revalErr) {
-                            console.warn(`[TTS API] Revalidate skipped: ${revalErr.message}`);
-                        }
-                        console.log(`[TTS API] ✅ Audio Cached Successfully: ${cloudUrl}`);
+            try {
+                console.log(`[TTS API] 💾 Uploading audio cache for ${articleId}...`);
+                const cloudUrl = await uploadBuffer(buffer, 'news_audio');
+                if (cloudUrl) {
+                    await db.collection('articles').doc(articleId).update({
+                        audioUrl: cloudUrl,
+                        audioGeneratedAt: admin.firestore.FieldValue.serverTimestamp()
+                    });
+                    try {
+                        revalidatePath(`/article/${articleId}`);
+                    } catch (revalErr) {
+                        console.warn(`[TTS API] Revalidate skipped: ${revalErr.message}`);
                     }
-                } catch (uploadErr) {
-                    console.error(`[TTS API] ⚠️ Cache Upload Failed: ${uploadErr.message}`);
+                    console.log(`[TTS API] ✅ Audio Cached Successfully: ${cloudUrl}`);
+                    return { cloudUrl, buffer: null };
                 }
-            })();
+            } catch (uploadErr) {
+                console.error(`[TTS API] ⚠️ Cache Upload Failed (falling back to direct stream): ${uploadErr.message}`);
+            }
+        }
+
+        return { cloudUrl: null, buffer };
+        };
+
+        let result;
+        if (articleId) {
+            const inflightPromise = synthesizeAndCache();
+            const urlPromise = inflightPromise.then((res) => res.cloudUrl).catch(() => null);
+            ttsInflightMap.set(articleId, urlPromise);
+            try {
+                result = await inflightPromise;
+            } finally {
+                ttsInflightMap.delete(articleId);
+            }
+        } else {
+            result = await synthesizeAndCache();
+        }
+
+        if (result.cloudUrl) {
+            return NextResponse.json({ audioUrl: result.cloudUrl });
+        }
+
+        const finalBuffer = result.buffer;
+        if (!finalBuffer) {
+            throw new Error("All Server TTS services failed.");
         }
 
         // 🚀 BROWSER CACHING: Cache audio for 6 hours (21600 seconds)
-        // This prevents repeat API calls when user plays same article again
-        const contentHash = crypto.createHash('md5').update(buffer).digest('hex').substring(0, 16);
+        const contentHash = crypto.createHash('md5').update(finalBuffer).digest('hex').substring(0, 16);
 
-        return new NextResponse(buffer, {
+        return new NextResponse(finalBuffer, {
             headers: {
                 'Content-Type': 'audio/mpeg',
-                'Content-Length': buffer.length.toString(),
-                // Cache for 6 hours in browser, 1 hour on CDN
+                'Content-Length': finalBuffer.length.toString(),
                 'Cache-Control': 'public, max-age=21600, s-maxage=3600, stale-while-revalidate=86400',
-                // ETag for conditional requests
                 'ETag': `"${contentHash}"`,
-                // Allow browser to store
                 'Vary': 'Accept-Encoding',
             },
         });
