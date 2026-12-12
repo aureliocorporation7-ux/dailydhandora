@@ -59,6 +59,7 @@ async function getMandiArticles() {
         .where('category', 'in', ['मंडी भाव', 'Mandi Bhav'])
         .orderBy('createdAt', 'desc')
         .limit(20)
+        .select('headline', 'imageUrl', 'category', 'imageType', 'views', 'createdAt')
         .get();
 
       return snapshot.docs.map(doc => {
@@ -71,9 +72,6 @@ async function getMandiArticles() {
           imageType: data.imageType || 'clean',
           views: data.views || 0,
           createdAt: data.createdAt?.toDate ? data.createdAt.toDate().toISOString() : (data.createdAt || new Date().toISOString()),
-          publishedAt: data.publishedAt?.toDate ? data.publishedAt.toDate().toISOString() : (data.publishedAt || null),
-          updatedAt: data.updatedAt?.toDate ? data.updatedAt.toDate().toISOString() : (data.updatedAt || null),
-          audioGeneratedAt: data.audioGeneratedAt?.toDate ? data.audioGeneratedAt.toDate().toISOString() : (data.audioGeneratedAt || null),
         };
       });
     });

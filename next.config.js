@@ -61,6 +61,7 @@ const withPWA = require('@ducanh2912/next-pwa').default({
       /static\/media\/.*(?<!\.p)\.woff2$/,
       /static\/chunks\/app\/api\//,
       /static\/chunks\/app\/admin\//,
+      /static\/chunks\/app\/(about|contact|privacy|terms|grievance|categories|blog|sitemap\.xml|news-sitemap\.xml|robots\.txt|_not-found|_global-error)\//,
       /static\/chunks\/next\/dist\/client\/components\/builtin\//,
     ],
     manifestTransforms: [

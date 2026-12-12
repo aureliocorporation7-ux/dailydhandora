@@ -104,7 +104,7 @@ export default function PushNotificationPrompt() {
             const categories = getBrowsingCategories();
 
             try {
-                const swReg = await navigator.serviceWorker.getRegistration('/firebase-messaging-sw.js');
+                const swReg = await navigator.serviceWorker.getRegistration('/firebase-cloud-messaging-push-scope');
                 log('serviceWorker', swReg ? (swReg.active ? 'active' : 'registered') : 'not registered');
             } catch (e) {
                 log('serviceWorker', 'error: ' + e.message);

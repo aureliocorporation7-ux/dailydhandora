@@ -77,7 +77,7 @@ const hashText = (text) => {
 };
 // =====================================================
 
-export default function AudioPlayer({ text, audioUrl }) {
+export default function AudioPlayer({ text, audioUrl, articleId = null }) {
   const [loading, setLoading] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [isSticky, setIsSticky] = useState(false);
@@ -198,18 +198,25 @@ export default function AudioPlayer({ text, audioUrl }) {
           const response = await fetch('/api/tts', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ text }),
+            body: JSON.stringify({ text, articleId }),
           });
 
           if (!response.ok) throw new Error('Server AI Unavailable');
 
-          const blob = await response.blob();
+          const respType = response.headers.get('content-type') || '';
+          if (respType.includes('application/json')) {
+            const payload = await response.json();
+            if (!payload?.audioUrl) throw new Error('Invalid cached audio response');
+            url = payload.audioUrl;
+          } else {
+            const blob = await response.blob();
 
-          // 💾 Store in cache for next time
-          await setCachedAudio(textHash, blob);
+            // 💾 Store in cache for next time
+            await setCachedAudio(textHash, blob);
 
-          url = URL.createObjectURL(blob);
-          objectUrlRef.current = url;
+            url = URL.createObjectURL(blob);
+            objectUrlRef.current = url;
+          }
         }
       }
 

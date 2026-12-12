@@ -65,6 +65,7 @@ async function getCategoryArticles(slug) {
         .where('status', '==', 'published')
         .orderBy('createdAt', 'desc')
         .limit(20)
+        .select('headline', 'imageUrl', 'shareCardUrl', 'category', 'imageType', 'createdAt')
         .get();
 
       return snapshot.docs.map(doc => {

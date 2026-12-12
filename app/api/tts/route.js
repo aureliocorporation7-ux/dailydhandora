@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { revalidatePath } from 'next/cache';
 import { WebSocket } from 'ws';
 import crypto from 'crypto';
 import * as googleTTS from 'google-tts-api';
@@ -251,10 +252,8 @@ export async function POST(request) {
                 const docRef = db.collection('articles').doc(articleId);
                 const doc = await docRef.get();
                 if (doc.exists && doc.data().audioUrl) {
-                    console.log(`[TTS API] ♻️ Cache Hit! Serving saved audio for ${articleId}`);
-                    // Fetch the audio from Cloudinary to return as buffer (or redirect)
-                    // Redirect is faster/cheaper for server:
-                    return NextResponse.redirect(doc.data().audioUrl);
+                    console.log(`[TTS API] ♻️ Cache Hit! Returning Cloudinary URL for ${articleId}`);
+                    return NextResponse.json({ audioUrl: doc.data().audioUrl });
                 }
             } catch (cacheErr) {
                 console.warn(`[TTS API] Cache check failed: ${cacheErr.message}`);
@@ -487,6 +486,11 @@ export async function POST(request) {
                             audioUrl: cloudUrl,
                             audioGeneratedAt: admin.firestore.FieldValue.serverTimestamp()
                         });
+                        try {
+                            revalidatePath(`/article/${articleId}`);
+                        } catch (revalErr) {
+                            console.warn(`[TTS API] Revalidate skipped: ${revalErr.message}`);
+                        }
                         console.log(`[TTS API] ✅ Audio Cached Successfully: ${cloudUrl}`);
                     }
                 } catch (uploadErr) {

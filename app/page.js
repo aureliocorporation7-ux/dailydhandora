@@ -12,17 +12,19 @@ async function getArticles() {
         .where('status', '==', 'published')
         .orderBy('createdAt', 'desc')
         .limit(20)
+        .select('headline', 'imageUrl', 'imageType', 'category', 'views', 'createdAt')
         .get();
 
       const newsData = snapshot.docs.map(doc => {
         const data = doc.data();
         return {
           id: doc.id,
-          ...data,
+          headline: data.headline || '',
+          imageUrl: data.imageUrl || '',
+          imageType: data.imageType || 'clean',
+          category: data.category || 'नागौर न्यूज़',
+          views: data.views || 0,
           createdAt: data.createdAt ? (data.createdAt.toDate ? data.createdAt.toDate().toISOString() : new Date(data.createdAt).toISOString()) : null,
-          publishedAt: data.publishedAt ? (data.publishedAt.toDate ? data.publishedAt.toDate().toISOString() : new Date(data.publishedAt).toISOString()) : null,
-          updatedAt: data.updatedAt ? (data.updatedAt.toDate ? data.updatedAt.toDate().toISOString() : new Date(data.updatedAt).toISOString()) : null,
-          audioGeneratedAt: data.audioGeneratedAt ? (data.audioGeneratedAt.toDate ? data.audioGeneratedAt.toDate().toISOString() : new Date(data.audioGeneratedAt).toISOString()) : null,
         };
       });
 

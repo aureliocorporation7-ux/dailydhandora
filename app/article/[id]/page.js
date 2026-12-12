@@ -62,6 +62,7 @@ async function getRelatedArticles(category, currentId) {
       .where('status', '==', 'published')
       .orderBy('createdAt', 'desc')
       .limit(4)
+      .select('headline', 'imageUrl', 'category', 'createdAt')
       .get();
 
     const articles = snapshot.docs
@@ -192,7 +193,7 @@ export default async function ArticlePage({ params }) {
 
       <article className="max-w-4xl mx-auto px-4 py-12">
         <ViewTracker id={article.id} />
-        <DataTracker article={article} />
+        <DataTracker article={{ id: article.id, category: article.category, headline: article.headline }} />
 
         {/* 🎨 CONDITIONAL LAYOUT LOGIC */}
         {isPosterMode ? (
@@ -249,7 +250,7 @@ export default async function ArticlePage({ params }) {
               <p className="text-sm font-bold text-white">Audio Summary</p>
             </div>
           </div>
-          <AudioPlayer text={article.content} audioUrl={article.audioUrl} />
+          <AudioPlayer text={article.content} audioUrl={article.audioUrl} articleId={article.id} />
         </div>
 
         <ArticleMeta
@@ -268,7 +269,7 @@ export default async function ArticlePage({ params }) {
               <p className="text-lg font-bold text-white">📲 खबर पसंद आई?</p>
               <p className="text-sm text-gray-400">अपने दोस्तों के साथ शेयर करें!</p>
             </div>
-            <ShareButtons article={article} />
+            <ShareButtons article={{ headline: article.headline }} />
           </div>
         </div>
 
