@@ -1,3 +1,4 @@
+import { cache } from 'react';
 import { notFound } from 'next/navigation';
 import Link from 'next/link';
 import { initializeApp, cert, getApps } from 'firebase-admin/app';
@@ -11,6 +12,7 @@ import ViewTracker from '@/app/components/ViewTracker';
 import DataTracker from '@/app/components/DataTracker';
 
 export const revalidate = 3600; // Revalidate every hour
+export const dynamicParams = true; // Dynamically generate & cache newly published articles after build
 
 function getFirebaseAdmin() {
   if (getApps().length === 0) {
@@ -24,12 +26,32 @@ function getFirebaseAdmin() {
     } else {
       serviceAccount = JSON.parse(process.env.FIREBASE_SERVICE_KEY);
     }
+    if (serviceAccount?.private_key) {
+      serviceAccount.private_key = serviceAccount.private_key.replace(/\\n/g, '\n');
+    }
     initializeApp({ credential: cert(serviceAccount) });
   }
   return getFirestore();
 }
 
-async function getArticle(id) {
+export async function generateStaticParams() {
+  try {
+    const db = getFirebaseAdmin();
+    const snapshot = await db.collection('articles')
+      .where('status', '==', 'published')
+      .orderBy('createdAt', 'desc')
+      .limit(10)
+      .select()
+      .get();
+
+    return snapshot.docs.map((doc) => ({ id: doc.id }));
+  } catch (error) {
+    console.warn('Skipping article static param pre-fetch:', error.message);
+    return [];
+  }
+}
+
+const getArticle = cache(async function getArticle(id) {
   try {
     const db = getFirebaseAdmin();
     const doc = await db.collection('articles').doc(id).get();
@@ -49,9 +71,9 @@ async function getArticle(id) {
     };
   } catch (error) {
     console.error('Error fetching article:', error);
-    return null;
+    throw error;
   }
-}
+});
 
 async function getRelatedArticles(category, currentId) {
   if (!category) return [];
@@ -93,17 +115,7 @@ export default async function ArticlePage({ params }) {
   const article = await getArticle(id);
 
   if (!article) {
-    return (
-      <div className="min-h-screen bg-[#0a0a0a] text-white flex items-center justify-center">
-        <div className="text-center">
-          <h1 className="text-4xl font-bold mb-4">लेख नहीं मिला</h1>
-          <p className="text-gray-400">यह लेख उपलब्ध नहीं है।</p>
-          <a href="/" className="mt-4 inline-block text-blue-500 hover:underline">
-            होम पर वापस जाएं
-          </a>
-        </div>
-      </div>
-    );
+    notFound();
   }
 
   const relatedArticles = await getRelatedArticles(article.category, article.id);

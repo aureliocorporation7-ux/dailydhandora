@@ -5,6 +5,7 @@ import { getOrSetCache } from '@/lib/serverCache';
 
 // Cache category pages for 2 minutes via ISR + in-memory cache
 export const revalidate = 120;
+export const dynamicParams = true;
 
 const categoryMapping = {
   'schemes': 'सरकारी योजना',
@@ -13,6 +14,10 @@ const categoryMapping = {
   'bharti-result': 'भर्ती व रिजल्ट',
   'education-dept': 'शिक्षा विभाग'
 };
+
+export async function generateStaticParams() {
+  return Object.keys(categoryMapping).map((slug) => ({ slug }));
+}
 
 const categorySeoData = {
   'nagaur-news': {
