@@ -339,22 +339,199 @@ async function generateNewsCard(imageUrl, headline) {
     }
 }
 
+const PRIORITY_CROP_KEYWORDS = [
+    'जीरा', 'jeera', 'cumin',
+    'इसबगोल', 'isabgol', 'psyllium',
+    'मूंग', 'moong',
+    'ग्वार', 'guar', 'gwar',
+    'सौंफ', 'saunf', 'soanf', 'fennel',
+    'सरसों', 'रायड़ा', 'mustard', 'raida',
+    'चना', 'chana', 'gram',
+    'मैथी', 'मेथी', 'methi',
+    'तिल', 'til', 'sesamum',
+    'तारामीरा', 'taramira',
+    'कपास', 'cotton',
+    'मूंगफली', 'groundnut',
+    'मोठ', 'moth',
+    'ज्वार', 'jowar',
+    'बाजरा', 'bajra',
+    'गेहूं', 'wheat',
+    'जौ', 'barley'
+];
+
+function getCropPriority(cropName = '') {
+    const lower = String(cropName).toLowerCase();
+    for (let i = 0; i < PRIORITY_CROP_KEYWORDS.length; i++) {
+        if (lower.includes(PRIORITY_CROP_KEYWORDS[i])) return i;
+    }
+    return 999;
+}
+
+function formatPriceText(val) {
+    if (val === null || val === undefined || val === '' || String(val).toLowerCase() === 'n/a') return '—';
+    const num = Number(String(val).replace(/,/g, '').trim());
+    if (!Number.isNaN(num) && num > 0) {
+        return `₹${num.toLocaleString('en-IN')}`;
+    }
+    return `₹${String(val).trim()}`;
+}
+
+function drawRoundedRect(ctx, x, y, w, h, r) {
+    ctx.beginPath();
+    if (typeof ctx.roundRect === 'function') {
+        ctx.roundRect(x, y, w, h, r);
+    } else {
+        ctx.rect(x, y, w, h);
+    }
+}
+
 /**
- * 🌾 Generates a "Mandi Bhav" card with a rate table.
- * @param {Array<{crop: string, min: string, max: string}>} rates - List of top crops.
+ * 🌾 Generates a "Mandi Bhav" card with a rate table using Canvas (proper Devanagari matra shaping).
+ * Falls back to Satori only if Canvas fails.
+ * @param {Array<{crop: string, min: string|number, max: string|number, modal?: string|number}>} rates - List of crops.
  * @param {string} date - Date of the rates.
- * @returns {Promise<Buffer>} - The generated image buffer.
+ * @param {string|{title?: string, subtitle?: string}} [optionsOrTitle] - Optional market title or options.
+ * @returns {Promise<Buffer>} - The generated JPEG image buffer.
  */
-async function generateMandiCard(rates, date) {
+async function generateMandiCard(rates, date, optionsOrTitle = null) {
+    const headerBase = typeof optionsOrTitle === 'string'
+        ? optionsOrTitle
+        : (optionsOrTitle?.title || 'मंडी भाव अपडेट');
+    const subtitleText = typeof optionsOrTitle === 'object' && optionsOrTitle?.subtitle
+        ? optionsOrTitle.subtitle
+        : 'DailyDhandora.in • लाइव मंडी भाव (₹/क्विंटल)';
+
+    const width = 1200;
+    const height = 675;
+    const sortedRates = [...(rates || [])].sort((a, b) => getCropPriority(a.crop) - getCropPriority(b.crop));
+    const topRates = sortedRates.slice(0, 6);
+    const hasModal = topRates.some(r => r.modal !== undefined && r.modal !== null && String(r.modal).trim() !== '' && String(r.modal) !== '0');
+
+    try {
+        const { createCanvas, registerFont, loadImage } = require('canvas');
+        await ensureFont();
+
+        const devaPath = findPath(DEVANAGARI_FONT_FILENAME);
+        if (fs.existsSync(devaPath)) {
+            registerFont(devaPath, { family: 'NotoDevanagari' });
+        }
+        const latinPath = findPath(LATIN_FONT_FILENAME);
+        if (fs.existsSync(latinPath)) {
+            registerFont(latinPath, { family: 'NotoSansBold' });
+        }
+
+        const fontFamily = '"NotoDevanagari", "NotoSansBold", Arial, sans-serif';
+        const canvas = createCanvas(width, height);
+        const ctx = canvas.getContext('2d');
+
+        // Background gradient (Rich Deep Mandi Green)
+        const gradient = ctx.createLinearGradient(0, 0, 0, height);
+        gradient.addColorStop(0, '#14532d');
+        gradient.addColorStop(1, '#0f3d21');
+        ctx.fillStyle = gradient;
+        ctx.fillRect(0, 0, width, height);
+
+        // Top Yellow Header Bar
+        const headerHeight = 82;
+        ctx.fillStyle = '#facc15';
+        ctx.fillRect(0, 0, width, headerHeight);
+
+        // Title centered (with left padding offset for logo balance)
+        ctx.fillStyle = '#09090b';
+        ctx.font = `bold 38px ${fontFamily}`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(`${headerBase} • ${date}`, width / 2 + 30, headerHeight / 2 + 2);
+
+        // Table Geometry (compact so header + 6 rows + footer all fit cleanly inside 675px)
+        const marginX = 56;
+        const tableW = width - marginX * 2;
+        const colHeaderY = 98;
+        const colHeaderH = 54;
+
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.18)';
+        drawRoundedRect(ctx, marginX, colHeaderY, tableW, colHeaderH, 10);
+        ctx.fill();
+
+        const cropX = marginX + 28;
+        const maxX = width - marginX - 28;
+        const modalX = hasModal ? maxX - 210 : null;
+        const minX = hasModal ? modalX - 210 : maxX - 230;
+
+        ctx.font = `bold 27px ${fontFamily}`;
+        ctx.textBaseline = 'middle';
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText('फसल (जिंस)', cropX, colHeaderY + colHeaderH / 2 + 1);
+
+        ctx.textAlign = 'right';
+        ctx.fillStyle = '#fde68a';
+        ctx.fillText('न्यूनतम', minX, colHeaderY + colHeaderH / 2 + 1);
+
+        if (hasModal) {
+            ctx.fillStyle = '#bae6fd';
+            ctx.fillText('मॉडल', modalX, colHeaderY + colHeaderH / 2 + 1);
+        }
+
+        ctx.fillStyle = '#bbf7d0';
+        ctx.fillText('अधिकतम', maxX, colHeaderY + colHeaderH / 2 + 1);
+
+        // Rows
+        const rowStartY = 162;
+        const rowH = 66;
+        const rowGap = 9;
+
+        topRates.forEach((item, i) => {
+            const y = rowStartY + i * (rowH + rowGap);
+            ctx.fillStyle = i % 2 === 0 ? 'rgba(255, 255, 255, 0.11)' : 'rgba(255, 255, 255, 0.05)';
+            drawRoundedRect(ctx, marginX, y, tableW, rowH, 8);
+            ctx.fill();
+
+            const centerY = y + rowH / 2 + 1;
+            ctx.font = `bold 30px ${fontFamily}`;
+            ctx.textAlign = 'left';
+            ctx.fillStyle = '#ffffff';
+            ctx.fillText(String(item.crop || '').slice(0, 22), cropX, centerY);
+
+            ctx.textAlign = 'right';
+            ctx.fillStyle = '#fbbf24';
+            ctx.fillText(formatPriceText(item.min), minX, centerY);
+
+            if (hasModal) {
+                ctx.fillStyle = '#e2e8f0';
+                ctx.fillText(formatPriceText(item.modal), modalX, centerY);
+            }
+
+            ctx.fillStyle = '#4ade80';
+            ctx.fillText(formatPriceText(item.max), maxX, centerY);
+        });
+
+        // Footer cleanly centered at bottom
+        ctx.fillStyle = '#cbd5e1';
+        ctx.font = `bold 22px ${fontFamily}`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(subtitleText, width / 2, height - 28);
+
+        // Logo top-left
+        if (LOGO_PATH && fs.existsSync(LOGO_PATH)) {
+            try {
+                const logo = await loadImage(LOGO_PATH);
+                ctx.drawImage(logo, 16, 4, 92, 92);
+            } catch (logoErr) {
+                console.warn('  ⚠️ [Mandi Card] Logo load failed:', logoErr.message);
+            }
+        }
+
+        return await encodeCardJpeg(canvas.toBuffer('image/png'));
+    } catch (canvasErr) {
+        console.warn(`⚠️ [Mandi Card Canvas] Falling back to Satori: ${canvasErr.message}`);
+    }
+
     try {
         await ensureFont();
         const fonts = getSatoriFonts();
 
-        const width = 1200;
-        const height = 675;
-        const topRates = rates.slice(0, 6);
-
-        // Create Mandi Card using Satori
         const svg = await satori(
             {
                 type: 'div',
@@ -368,13 +545,12 @@ async function generateMandiCard(rates, date) {
                         fontFamily: 'Noto Sans Devanagari'
                     },
                     children: [
-                        // Header
                         {
                             type: 'div',
                             props: {
                                 style: {
                                     backgroundColor: '#facc15',
-                                    padding: '20px',
+                                    padding: '16px 60px 16px 140px',
                                     display: 'flex',
                                     justifyContent: 'center',
                                     alignItems: 'center'
@@ -383,70 +559,69 @@ async function generateMandiCard(rates, date) {
                                     type: 'span',
                                     props: {
                                         style: {
-                                            fontSize: '48px',
+                                            fontSize: '40px',
                                             fontWeight: 'bold',
                                             color: '#000'
                                         },
-                                        children: `मंडी भाव अपडेट - ${date}`
+                                        children: `${headerBase} - ${date}`
                                     }
                                 }
                             }
                         },
-                        // Column Headers
                         {
                             type: 'div',
                             props: {
                                 style: {
                                     display: 'flex',
-                                    padding: '15px 100px',
-                                    marginTop: '20px',
+                                    padding: '12px 50px',
+                                    marginTop: '14px',
                                     backgroundColor: 'rgba(255,255,255,0.2)',
-                                    marginLeft: '100px',
-                                    marginRight: '100px',
+                                    marginLeft: '60px',
+                                    marginRight: '60px',
                                     borderRadius: '10px'
                                 },
                                 children: [
-                                    { type: 'span', props: { style: { flex: 1, fontSize: '32px', fontWeight: 'bold', color: 'white' }, children: 'फसल' } },
-                                    { type: 'span', props: { style: { width: '200px', fontSize: '32px', fontWeight: 'bold', color: 'white', textAlign: 'center' }, children: 'न्यूनतम' } },
-                                    { type: 'span', props: { style: { width: '200px', fontSize: '32px', fontWeight: 'bold', color: 'white', textAlign: 'right' }, children: 'अधिकतम' } }
+                                    { type: 'span', props: { style: { flex: 1, fontSize: '28px', fontWeight: 'bold', color: 'white' }, children: 'फसल' } },
+                                    { type: 'span', props: { style: { width: '185px', fontSize: '28px', fontWeight: 'bold', color: 'white', textAlign: 'right' }, children: 'न्यूनतम' } },
+                                    ...(hasModal ? [{ type: 'span', props: { style: { width: '185px', fontSize: '28px', fontWeight: 'bold', color: '#fde047', textAlign: 'right' }, children: 'मॉडल' } }] : []),
+                                    { type: 'span', props: { style: { width: '185px', fontSize: '28px', fontWeight: 'bold', color: 'white', textAlign: 'right' }, children: 'अधिकतम' } }
                                 ]
                             }
                         },
-                        // Rate Rows
                         ...topRates.map((item, i) => ({
                             type: 'div',
                             props: {
                                 style: {
                                     display: 'flex',
-                                    padding: '15px 100px',
-                                    marginLeft: '100px',
-                                    marginRight: '100px',
-                                    marginTop: '10px',
+                                    padding: '10px 50px',
+                                    marginLeft: '60px',
+                                    marginRight: '60px',
+                                    marginTop: '8px',
                                     backgroundColor: i % 2 === 0 ? 'rgba(255,255,255,0.1)' : 'rgba(255,255,255,0.05)',
-                                    borderRadius: '5px'
+                                    borderRadius: '6px'
                                 },
                                 children: [
-                                    { type: 'span', props: { style: { flex: 1, fontSize: '36px', fontWeight: 'bold', color: 'white' }, children: item.crop } },
-                                    { type: 'span', props: { style: { width: '200px', fontSize: '36px', fontWeight: 'bold', color: '#fbbf24', textAlign: 'center' }, children: `₹${item.min}` } },
-                                    { type: 'span', props: { style: { width: '200px', fontSize: '36px', fontWeight: 'bold', color: '#4ade80', textAlign: 'right' }, children: `₹${item.max}` } }
+                                    { type: 'span', props: { style: { flex: 1, fontSize: '29px', fontWeight: 'bold', color: 'white' }, children: String(item.crop || '').slice(0, 22) } },
+                                    { type: 'span', props: { style: { width: '185px', fontSize: '29px', fontWeight: 'bold', color: '#fbbf24', textAlign: 'right' }, children: formatPriceText(item.min) } },
+                                    ...(hasModal ? [{ type: 'span', props: { style: { width: '185px', fontSize: '29px', fontWeight: 'bold', color: '#e2e8f0', textAlign: 'right' }, children: formatPriceText(item.modal) } }] : []),
+                                    { type: 'span', props: { style: { width: '185px', fontSize: '29px', fontWeight: 'bold', color: '#4ade80', textAlign: 'right' }, children: formatPriceText(item.max) } }
                                 ]
                             }
                         })),
-                        // Footer
                         {
                             type: 'div',
                             props: {
                                 style: {
                                     marginTop: 'auto',
-                                    padding: '20px',
+                                    padding: '14px',
                                     display: 'flex',
                                     justifyContent: 'center'
                                 },
                                 children: {
                                     type: 'span',
                                     props: {
-                                        style: { fontSize: '24px', color: '#cbd5e1' },
-                                        children: 'DailyDhandora.in - किसानों का साथी'
+                                        style: { fontSize: '22px', color: '#cbd5e1' },
+                                        children: subtitleText
                                     }
                                 }
                             }
@@ -457,9 +632,7 @@ async function generateMandiCard(rates, date) {
             { width, height, fonts }
         );
 
-        // Render SVG to compressed JPEG with optional Logo
-        return await renderSatoriCardJpeg(svg, width, { logoWidth: 120, logoTop: 10, logoLeft: 20 });
-
+        return await renderSatoriCardJpeg(svg, width, { logoWidth: 105, logoTop: 8, logoLeft: 18 });
     } catch (e) {
         console.error("❌ [Mandi Card] Error:", e);
         return null;

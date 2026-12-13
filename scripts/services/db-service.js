@@ -6,6 +6,25 @@ if (process.env.CI) {
 
 const { db, admin } = require('../../lib/firebase');
 const bloggerService = require('./blogger-service');
+const { deleteCacheKeys } = require('../../lib/serverCache');
+
+// Process-level bounded cache of confirmed duplicate field values to avoid redundant queries
+const MAX_SEEN_CACHE = 500;
+const seenFieldCache = new Map();
+
+function getSeenCacheKey(collectionName, field, value) {
+    return `${collectionName}:${field}:${value}`;
+}
+
+function markSeen(collectionName, field, value) {
+    if (!value) return;
+    const key = getSeenCacheKey(collectionName, field, value);
+    if (seenFieldCache.size >= MAX_SEEN_CACHE) {
+        const firstKey = seenFieldCache.keys().next().value;
+        if (firstKey !== undefined) seenFieldCache.delete(firstKey);
+    }
+    seenFieldCache.set(key, Date.now());
+}
 
 /**
  * Checks if a document exists in a collection based on a field value.
@@ -15,15 +34,93 @@ const bloggerService = require('./blogger-service');
  * @returns {Promise<boolean>} - True if duplicate exists.
  */
 async function checkDuplicate(collectionName, field, value) {
+    if (!value) return false;
+    const cacheKey = getSeenCacheKey(collectionName, field, value);
+    if (seenFieldCache.has(cacheKey)) {
+        return true;
+    }
+
+    try {
+        const snapshot = await db.collection(collectionName)
+            .where(field, '==', value)
+            .limit(1)
+            .select()
+            .get();
+        if (!snapshot.empty) {
+            markSeen(collectionName, field, value);
+            return true;
+        }
+        return false;
+    } catch (error) {
+        console.error(`❌ Error checking duplicate in ${collectionName}:`, error.message);
+        // Fail closed on Firestore quota exhaustion to stop duplicate article storms
+        if (error.code === 8 || /quota|RESOURCE_EXHAUSTED/i.test(error.message || '')) {
+            console.warn(`🛡️ [DB] Quota error during duplicate check — failing closed for ${field}.`);
+            return true;
+        }
+        return false;
+    }
+}
+
+/**
+ * Finds the first matching document by exact field equality.
+ * @param {string} collectionName
+ * @param {string} field
+ * @param {string} value
+ * @returns {Promise<{id: string, data: Object}|null>}
+ */
+async function findDocumentByField(collectionName, field, value) {
+    if (!value || !db) return null;
     try {
         const snapshot = await db.collection(collectionName)
             .where(field, '==', value)
             .limit(1)
             .get();
-        return !snapshot.empty;
+        if (snapshot.empty) return null;
+        const doc = snapshot.docs[0];
+        markSeen(collectionName, field, value);
+        return { id: doc.id, data: doc.data() };
     } catch (error) {
-        console.error(`❌ Error checking duplicate in ${collectionName}:`, error.message);
+        console.error(`❌ Error finding document in ${collectionName}:`, error.message);
+        return null;
+    }
+}
+
+/**
+ * Updates an existing document without re-triggering Blogger sync or overwriting createdAt.
+ */
+async function updateDocument(collectionName, docId, partialData) {
+    if (!docId || !db) return false;
+    try {
+        await db.collection(collectionName).doc(docId).set({
+            ...partialData,
+            updatedAt: admin.firestore.FieldValue.serverTimestamp()
+        }, { merge: true });
+        if (partialData.sourceUrl) markSeen(collectionName, 'sourceUrl', partialData.sourceUrl);
+        if (partialData.headline) markSeen(collectionName, 'headline', partialData.headline);
+        console.log(`✅ [DB] Updated ${collectionName}/${docId}`);
+        return true;
+    } catch (error) {
+        console.error(`❌ [DB] Update failed for ${collectionName}/${docId}:`, error.message);
         return false;
+    }
+}
+
+/**
+ * Clears in-process server cache keys and loops back to local Next.js /api/revalidate.
+ * Zero external Render bandwidth because loopback hits 127.0.0.1.
+ */
+async function invalidateMandiCaches() {
+    deleteCacheKeys(['home:articles', 'page:mandi-bhav', 'category:mandi-bhav', 'mandi:live-rates']);
+    try {
+        const axios = require('axios');
+        const port = process.env.PORT || 3000;
+        const paths = ['/mandi-bhav', '/category/mandi-bhav', '/'];
+        await Promise.allSettled(
+            paths.map(p => axios.get(`http://127.0.0.1:${port}/api/revalidate?path=${encodeURIComponent(p)}`, { timeout: 3000 }))
+        );
+    } catch (_) {
+        // Ignore when running bots standalone without Next server listening
     }
 }
 
@@ -52,6 +149,8 @@ async function saveDocument(collectionName, data, docId = null, options = {}) {
         try {
             if (docId) {
                 await db.collection(collectionName).doc(docId).set(finalData, { merge: true });
+                if (finalData.sourceUrl) markSeen(collectionName, 'sourceUrl', finalData.sourceUrl);
+                if (finalData.headline) markSeen(collectionName, 'headline', finalData.headline);
                 console.log(`✅ [DB] Document saved to ${collectionName}/${docId} (attempt ${attempt}/${maxRetries})`);
                 
                 // 🚀 BLOGGER AUTO-POST: Trigger if it's a published article AND Blogger sync is enabled
@@ -73,6 +172,8 @@ async function saveDocument(collectionName, data, docId = null, options = {}) {
                 return docId;
             } else {
                 const docRef = await db.collection(collectionName).add(finalData);
+                if (finalData.sourceUrl) markSeen(collectionName, 'sourceUrl', finalData.sourceUrl);
+                if (finalData.headline) markSeen(collectionName, 'headline', finalData.headline);
                 console.log(`✅ [DB] Document saved to ${collectionName}/${docRef.id} (attempt ${attempt}/${maxRetries})`);
                 
                 // 🚀 BLOGGER AUTO-POST: Trigger if it's a published article AND Blogger sync is enabled
@@ -246,9 +347,12 @@ module.exports = {
     db,
     admin,
     checkDuplicate,
+    findDocumentByField,
     saveDocument,
+    updateDocument,
     saveDocumentsBatch,
     getBotSettings,
-    getRecentHeadlines
+    getRecentHeadlines,
+    invalidateMandiCaches
 };
 

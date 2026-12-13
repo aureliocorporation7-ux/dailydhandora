@@ -1,54 +1,98 @@
 import { db } from '@/lib/firebase';
 import { getOrSetCache } from '@/lib/serverCache';
 import Link from 'next/link';
-import Image from 'next/image';
 import ArticleCard from '../components/ArticleCard';
+import LiveMandiBoard from './LiveMandiBoard';
 
 export const revalidate = 120; // 2 minutes ISR cache
 
 const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || 'https://dailydhandora.in';
 
-export const metadata = {
-  title: 'नागौर मंडी भाव आज का - जीरा, ग्वार, मूंग, इसबगोल के ताज़ा भाव | DailyDhandora',
-  description: 'नागौर और मेड़ता कृषि उपज मंडी के आज के ताज़ा मंडी भाव। जीरा, मूंग, इसबगोल, ग्वार, सौंफ, चना और सरसों की दैनिक आवक, न्यूनतम व अधिकतम भाव देखें।',
-  keywords: [
-    'नागौर मंडी भाव',
-    'nagaur mandi bhav',
-    'nagaur mandi bhav today',
-    'मेड़ता मंडी भाव',
-    'merta mandi bhav',
-    'जीरा का भाव आज',
-    'ग्वार भाव नागौर',
-    'मूंग भाव आज',
-    'इसबगोल भाव मेड़ता',
-    'rajasthan mandi bhav'
-  ],
-  alternates: {
-    canonical: `${baseUrl}/mandi-bhav`,
-    languages: {
-      'hi-IN': `${baseUrl}/mandi-bhav`,
+function getTodayHindiDateLabel() {
+  try {
+    return new Date().toLocaleDateString('hi-IN', {
+      timeZone: 'Asia/Kolkata',
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric',
+    });
+  } catch {
+    return 'आज';
+  }
+}
+
+export async function generateMetadata() {
+  const dateLabel = getTodayHindiDateLabel();
+  const title = `नागौर व मेड़ता मंडी भाव (${dateLabel}) - जीरा, मूंग, ग्वार, इसबगोल लाइव रेट | DailyDhandora`;
+  const description = `${dateLabel}: मेड़ता सिटी, नागौर, कुचामन सिटी, डेगाना और डीडवाना मंडी के आज के ताज़ा मंडी भाव। जीरा, मूंग, इसबगोल, ग्वार, सौंफ व सरसों के न्यूनतम, मॉडल व अधिकतम भाव देखें।`;
+
+  return {
+    title,
+    description,
+    keywords: [
+      'नागौर मंडी भाव',
+      'nagaur mandi bhav',
+      'nagaur mandi bhav today',
+      'मेड़ता मंडी भाव',
+      'merta city mandi bhav',
+      'merta mandi bhav today',
+      'कुचामन मंडी भाव',
+      'डेगाना मंडी भाव',
+      'डीडवाना मंडी भाव',
+      'जीरा का भाव आज',
+      'ग्वार भाव नागौर',
+      'मूंग भाव आज',
+      'इसबगोल भाव मेड़ता',
+      'rajasthan mandi bhav'
+    ],
+    alternates: {
+      canonical: `${baseUrl}/mandi-bhav`,
+      languages: {
+        'hi-IN': `${baseUrl}/mandi-bhav`,
+      },
     },
-  },
-  openGraph: {
-    title: 'नागौर मंडी भाव आज का - जीरा, ग्वार, मूंग के ताज़ा भाव | DailyDhandora',
-    description: 'नागौर और मेड़ता कृषि उपज मंडी के आज के ताज़ा मंडी भाव। जीरा, मूंग, इसबगोल, ग्वार और सरसों के लाइव भाव।',
-    url: `${baseUrl}/mandi-bhav`,
-    siteName: 'DailyDhandora',
-    locale: 'hi_IN',
-    type: 'website',
-    images: [{
-      url: `${baseUrl}/logo-512.webp`,
-      width: 512,
-      height: 512,
-      alt: 'नागौर मंडी भाव - DailyDhandora',
-    }],
-  },
-  twitter: {
-    card: 'summary_large_image',
-    title: 'नागौर मंडी भाव आज का | DailyDhandora',
-    description: 'नागौर व मेड़ता मंडी के ताज़ा भाव जीरा, ग्वार, मूंग, इसबगोल।',
-  },
-};
+    openGraph: {
+      title,
+      description,
+      url: `${baseUrl}/mandi-bhav`,
+      siteName: 'DailyDhandora',
+      locale: 'hi_IN',
+      type: 'website',
+      images: [{
+        url: `${baseUrl}/logo-512.webp`,
+        width: 512,
+        height: 512,
+        alt: 'नागौर व मेड़ता मंडी भाव - DailyDhandora',
+      }],
+    },
+    twitter: {
+      card: 'summary_large_image',
+      title: `नागौर व मेड़ता मंडी भाव (${dateLabel}) | DailyDhandora`,
+      description,
+    },
+  };
+}
+
+async function getLiveMandiRates() {
+  if (!db) return null;
+  try {
+    return await getOrSetCache('mandi:live-rates', 2 * 60 * 1000, async () => {
+      const doc = await db.collection('mandi_rates').doc('latest').get();
+      if (!doc.exists) return null;
+      const data = doc.data() || {};
+      return {
+        latestYmd: data.latestYmd || '',
+        latestHindiDate: data.latestHindiDate || '',
+        source: data.source || 'Agmarknet',
+        updatedAtIso: data.updatedAtIso || data.updatedAt?.toDate?.()?.toISOString?.() || '',
+        markets: data.markets || {},
+      };
+    });
+  } catch (error) {
+    console.error('Error fetching live mandi rates:', error);
+    return null;
+  }
+}
 
 async function getMandiArticles() {
   if (!db) return [];
@@ -82,7 +126,26 @@ async function getMandiArticles() {
 }
 
 export default async function MandiBhavHub() {
-  const articles = await getMandiArticles();
+  const [articles, liveRates] = await Promise.all([
+    getMandiArticles(),
+    getLiveMandiRates(),
+  ]);
+  const todayHindiLabel = getTodayHindiDateLabel();
+
+  const datasetSchema = {
+    '@context': 'https://schema.org',
+    '@type': 'Dataset',
+    name: `नागौर व मेड़ता सिटी मंडी भाव (${todayHindiLabel})`,
+    description: 'नागौर, मेड़ता सिटी, कुचामन सिटी, डेगाना और डीडवाना कृषि उपज मंडी के दैनिक आधिकारिक फसल भाव (Agmarknet / data.gov.in)।',
+    url: `${baseUrl}/mandi-bhav`,
+    temporalCoverage: liveRates?.latestYmd || undefined,
+    spatialCoverage: 'Nagaur & Deedwana-Kuchaman, Rajasthan, India',
+    creator: {
+      '@type': 'Organization',
+      name: 'DailyDhandora',
+      url: baseUrl,
+    },
+  };
 
   // 🔍 SEO: FAQ Schema for Google AI Overviews & Rich Snippets
   const faqSchema = {
@@ -140,6 +203,10 @@ export default async function MandiBhavHub() {
       {/* 🔍 SEO Structured Data */}
       <script
         type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(datasetSchema) }}
+      />
+      <script
+        type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(faqSchema) }}
       />
       <script
@@ -155,7 +222,7 @@ export default async function MandiBhavHub() {
               ← होम
             </Link>
             <h1 className="text-xl sm:text-2xl font-bold text-primary flex items-center gap-2">
-              <span>🌾</span> नागौर मंडी भाव (Nagaur Mandi Bhav)
+              <span>🌾</span> नागौर व मेड़ता मंडी भाव
             </h1>
           </div>
           <span className="text-xs bg-green-500/20 text-green-400 border border-green-500/30 px-3 py-1 rounded-full font-bold animate-pulse">
@@ -168,12 +235,15 @@ export default async function MandiBhavHub() {
         {/* Hero Notice Banner */}
         <section className="mb-8 p-6 rounded-2xl bg-gradient-to-r from-orange-950/40 via-neutral-900 to-amber-950/30 border border-orange-500/30 shadow-xl">
           <h2 className="text-2xl sm:text-3xl font-bold text-white mb-2">
-            नागौर व मेड़ता मंडी के आज के ताज़ा भाव
+            मेड़ता सिटी, नागौर, कुचामन व डेगाना मंडी भाव — {todayHindiLabel}
           </h2>
           <p className="text-gray-300 text-sm sm:text-base leading-relaxed">
-            राजस्थान की प्रसिद्ध <strong>नागौर कृषि उपज मंडी</strong> और <strong>मेड़ता सिटी मंडी</strong> के दैनिक फसल भाव — जीरा, मूंग, इसबगोल, ग्वार, सौंफ, चना और सरसों की सटीक आवक व नीलामी दरें।
+            राजस्थान की प्रमुख <strong>मेड़ता सिटी मंडी</strong>, <strong>नागौर कृषि उपज मंडी</strong>, <strong>कुचामन सिटी</strong>, <strong>डेगाना</strong> व <strong>डीडवाना मंडी</strong> के आधिकारिक फसल भाव — जीरा, मूंग, इसबगोल, ग्वार, सौंफ, चना और सरसों के ताज़ा रेट।
           </p>
         </section>
+
+        {/* 📊 Live Multi-Mandi Price Table */}
+        <LiveMandiBoard liveData={liveRates} />
 
         {/* Mandi Bhav Articles Grid */}
         <section className="mb-12">

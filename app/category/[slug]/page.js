@@ -184,6 +184,16 @@ export default async function CategoryPage({ params }) {
           <h2 className="text-lg text-gray-300 font-medium">
             {seoInfo.description}
           </h2>
+          {slug === 'mandi-bhav' && (
+            <div className="mt-4">
+              <Link
+                href="/mandi-bhav"
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/25 text-sm font-bold transition-colors"
+              >
+                <span>📊</span> मेड़ता सिटी, नागौर, कुचामन व डेगाना लाइव भाव तालिका देखें →
+              </Link>
+            </div>
+          )}
         </div>
 
         {articles.length === 0 ? (

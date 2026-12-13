@@ -17,7 +17,7 @@ let isGlobalBotRunning = false;
 // 🛡️ HEARTBEAT SYSTEM: Tracks when bots last ran
 const botStatus = {
     news: { lastRun: Date.now(), intervalMs: 15 * 60 * 1000, name: 'News Bot' },
-    mandi: { lastRun: Date.now(), intervalMs: 24 * 60 * 60 * 1000, name: 'Mandi Bot' },
+    mandi: { lastRun: Date.now(), intervalMs: 30 * 60 * 1000, name: 'Mandi Bot' },
     scheme: { lastRun: Date.now(), intervalMs: 24 * 60 * 60 * 1000, name: 'Scheme Bot' },
     edu: { lastRun: Date.now(), intervalMs: 30 * 60 * 1000, name: 'Edu Bot' },
     api: { lastRun: Date.now(), intervalMs: 60 * 60 * 1000, name: 'API Bot' },

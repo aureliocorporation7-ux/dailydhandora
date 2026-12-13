@@ -8,11 +8,20 @@ const axios = require('axios');
 const FormData = require('form-data');
 const { HfInference } = require('@huggingface/inference');
 
-const IMGBB_KEY = process.env.IMGBB;
+// Track rate-limited ImgBB keys per process so backup keys take over immediately
+const imgbbCooldowns = new Map();
+
+function getImgBBKeys() {
+    return [
+        { label: 'ImgBB Key 1 (Primary)', key: process.env.IMGBB },
+        { label: 'ImgBB Key 2 (Backup)', key: process.env.IMGBB_BACKUP },
+        { label: 'ImgBB Key 3 (Reserve)', key: process.env.IMGBB_BACKUP2 }
+    ].filter(entry => Boolean(entry.key && entry.key.trim()));
+}
 
 // 🛡️ Startup validation
-if (!IMGBB_KEY) {
-    console.warn('⚠️ [ImgBB] WARNING: IMGBB env variable is missing! Image uploads will fail.');
+if (getImgBBKeys().length === 0) {
+    console.warn('⚠️ [ImgBB] WARNING: No IMGBB env keys configured! Card uploads will use stock fallbacks.');
 }
 
 /**
@@ -75,36 +84,66 @@ async function generateImage(prompt) {
 
 /**
  * 📤 Uploads an image buffer to ImgBB.
+ * Uses primary `IMGBB` normally; key rotation activates only when backup keys (`IMGBB_BACKUP`, `IMGBB_BACKUP2`) are configured.
  * @param {Buffer} buffer - The image buffer.
- * @returns {Promise<string|null>} - The URL of the uploaded image.
+ * @returns {Promise<string|null>} - The URL of the uploaded image or null on failure (triggers normal stock fallback).
  */
 async function uploadToImgBB(buffer) {
-    if (!IMGBB_KEY) {
-        console.error("     ❌ [ImgBB] Upload skipped: IMGBB API key is missing!");
+    if (!buffer) return null;
+
+    const keys = getImgBBKeys();
+    if (keys.length === 0) {
+        console.error("     ❌ [ImgBB] Upload skipped: No IMGBB API key configured!");
         return null;
     }
-    try {
-        console.log("     📤 [ImgBB] Uploading...");
-        const params = new URLSearchParams();
-        params.append('key', IMGBB_KEY);
-        params.append('image', buffer.toString('base64'));
 
-        const res = await axios.post('https://api.imgbb.com/1/upload', params.toString(), {
-            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-            maxBodyLength: Infinity,
-            maxContentLength: Infinity
-        });
+    const hasBackupKeys = keys.length > 1;
+    const encodedImage = buffer.toString('base64');
+    const now = Date.now();
 
-        if (res.data.success) {
-            console.log(`     ✅ [ImgBB] Upload Complete: ${res.data.data.url}`);
-            return res.data.data.url;
-        } else {
-            console.error(`     ❌ [ImgBB] Upload Failed: ${JSON.stringify(res.data)}`);
+    for (let i = 0; i < keys.length; i++) {
+        const { label, key } = keys[i];
+
+        if (hasBackupKeys) {
+            const blockedUntil = imgbbCooldowns.get(key) || 0;
+            if (now < blockedUntil) {
+                console.log(`     ⏭️ [ImgBB] Skipping ${label} (rate-limit cooldown active).`);
+                continue;
+            }
         }
-    } catch (e) {
-        const detail = e.response?.data ? JSON.stringify(e.response.data) : e.message;
-        console.error(`     ❌ [ImgBB] Error: ${detail}`);
+
+        try {
+            console.log(`     📤 [ImgBB] Uploading${hasBackupKeys ? ` with ${label}` : ''}...`);
+            const params = new URLSearchParams();
+            params.append('key', key.trim());
+            params.append('image', encodedImage);
+
+            const res = await axios.post('https://api.imgbb.com/1/upload', params.toString(), {
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                maxBodyLength: Infinity,
+                maxContentLength: Infinity,
+                timeout: 20000
+            });
+
+            if (res.data?.success && res.data?.data?.url) {
+                console.log(`     ✅ [ImgBB] Upload Complete${hasBackupKeys ? ` (${label})` : ''}: ${res.data.data.url}`);
+                return res.data.data.url;
+            }
+            console.error(`     ❌ [ImgBB] Upload Failed: ${JSON.stringify(res.data)}`);
+        } catch (e) {
+            const errCode = e.response?.data?.error?.code;
+            const detail = e.response?.data ? JSON.stringify(e.response.data) : e.message;
+            console.error(`     ❌ [ImgBB] Error: ${detail}`);
+
+            if (hasBackupKeys && (errCode === 100 || /rate limit/i.test(detail))) {
+                imgbbCooldowns.set(key, Date.now() + 30 * 60 * 1000);
+                if (i < keys.length - 1) {
+                    console.warn(`     🔄 [ImgBB] ${label} hit rate limit — trying backup key...`);
+                }
+            }
+        }
     }
+
     return null;
 }
 

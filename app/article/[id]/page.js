@@ -10,6 +10,7 @@ import ArticleActions from '@/app/components/ArticleActions';
 import ShareButtons from '@/app/components/ShareButtons';
 import ViewTracker from '@/app/components/ViewTracker';
 import DataTracker from '@/app/components/DataTracker';
+import { getCategoryFallback } from '@/lib/stockImages';
 
 export const revalidate = 3600; // Revalidate every hour
 export const dynamicParams = true; // Dynamically generate & cache newly published articles after build
@@ -120,6 +121,7 @@ export default async function ArticlePage({ params }) {
 
   const relatedArticles = await getRelatedArticles(article.category, article.id);
   const isPosterMode = POSTER_CATEGORIES.includes(article.category);
+  const displayImageUrl = article.imageUrl || getCategoryFallback(article.category, article.headline);
 
   // Dynamic base URL
   const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || 'https://dailydhandora.in';
@@ -136,7 +138,7 @@ export default async function ArticlePage({ params }) {
     description: article.summary || article.headline?.substring(0, 160),
     image: {
       '@type': 'ImageObject',
-      url: article.imageUrl,
+      url: displayImageUrl,
       width: 1200,
       height: 675
     },
@@ -214,7 +216,7 @@ export default async function ArticlePage({ params }) {
             {/* Image Block - Fluid Visibility */}
             <div className="w-full mb-6 rounded-lg overflow-hidden shadow-2xl border border-neutral-800 bg-neutral-900/50">
               <Image
-                src={article.imageUrl}
+                src={displayImageUrl}
                 alt={article.headline || 'Article image'}
                 width={1200}
                 height={675}
@@ -236,7 +238,7 @@ export default async function ArticlePage({ params }) {
           // Option B: HERO LAYOUT (For Standard News)
           <div className="relative w-full h-96 mb-8 rounded-lg overflow-hidden shadow-2xl border border-neutral-800 group">
             <Image
-              src={article.imageUrl}
+              src={displayImageUrl}
               alt={article.headline || 'Article image'}
               fill
               className="object-cover transition-transform duration-700 group-hover:scale-105"
@@ -378,6 +380,8 @@ export async function generateMetadata({ params }) {
     seoDescription = seoDescription.substring(0, 157) + '…';
   }
 
+  const resolvedMetaImage = article.imageUrl || getCategoryFallback(article.category, article.headline);
+
   return {
     title: seoTitle,
     description: seoDescription,
@@ -388,7 +392,7 @@ export async function generateMetadata({ params }) {
       siteName: 'DailyDhandora',
       images: [
         {
-          url: article.imageUrl,
+          url: resolvedMetaImage,
           width: 1200,
           height: 675,
           alt: article.headline,
@@ -405,7 +409,7 @@ export async function generateMetadata({ params }) {
       card: 'summary_large_image',
       title: article.headline,
       description: seoDescription,
-      images: [article.imageUrl],
+      images: [resolvedMetaImage],
     },
     alternates: {
       canonical: `${baseUrl}/article/${article.id}`,

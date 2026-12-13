@@ -328,8 +328,9 @@ async function fetchBhaskarNews(settings) {
 
             const mandiResult = await mandiBot.processRawMandiData(article.headline, article.body, article.sourceUrl, settings, todayIST);
 
-            // 🛡️ REJECTION HANDLER: If Mandi Bot rejects, add back to general pool
-            if (mandiResult && mandiResult.rejected) {
+            // 🛡️ REJECTION HANDLER: Only non-rate news should return to GIST general pool.
+            // If MandiBot failed due to AI outage or already saved/skipped as duplicate, do NOT flood via NewsBot stock fallback.
+            if (mandiResult && mandiResult.rejected && (mandiResult.reason === 'NO_RATES' || mandiResult.reason === 'ALL_NA')) {
                 console.log(`     ↩️ [News Bot] Mandi REJECTED (${mandiResult.reason}). Adding to GIST pool...`);
                 scrapedArticles.push(article);
             } else if (mandiResult === true) {
@@ -621,6 +622,17 @@ async function processAndSave(rawHeadline, rawBody, sourceUrl, sourceName, setti
         // ⚠️ AI gave invalid/null category - default to local news
         verifiedCategory = 'नागौर न्यूज़';
         console.log(`     ⚠️ [News Bot] AI gave invalid category "${aiData.category}", defaulting to: ${verifiedCategory}`);
+    }
+
+    // 🌾 Ensure any general-pool article that actually contains Mandi rates gets a proper Mandi Card via MandiBot
+    if (verifiedCategory === 'मंडी भाव') {
+        console.log('     🌾 [News Bot] Forwarding Mandi-classified article to MandiBot for Rate Card generation...');
+        const todayIST = new Date().toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', year: 'numeric', month: 'long', day: 'numeric' });
+        const mandiHandled = await mandiBot.processRawMandiData(rawHeadline, rawBody, sourceUrl, settings, todayIST);
+        if (mandiHandled === true) return true;
+        if (mandiHandled === false) return false;
+        // If AI/rate extraction failed cleanly, downgrade category to Nagaur News rather than posting stock fallback as Mandi Bhav
+        verifiedCategory = 'नागौर न्यूज़';
     }
 
 

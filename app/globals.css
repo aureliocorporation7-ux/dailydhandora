@@ -101,6 +101,45 @@ body {
   font-weight: 700 !important;
 }
 
+.prose table {
+  width: 100% !important;
+  border-collapse: collapse !important;
+  margin: 1.5rem 0 !important;
+  background-color: #141414 !important;
+  border: 1px solid #262626 !important;
+  border-radius: 0.75rem !important;
+  overflow: hidden !important;
+  display: block !important;
+  overflow-x: auto !important;
+}
+
+.prose thead {
+  background-color: #1f2937 !important;
+  display: table-header-group !important;
+}
+
+.prose tbody {
+  display: table-row-group !important;
+}
+
+.prose tr {
+  border-bottom: 1px solid #262626 !important;
+}
+
+.prose th {
+  color: #facc15 !important;
+  font-weight: 700 !important;
+  text-align: left !important;
+  padding: 0.75rem 1rem !important;
+  white-space: nowrap !important;
+}
+
+.prose td {
+  color: #e5e5e5 !important;
+  padding: 0.7rem 1rem !important;
+  white-space: nowrap !important;
+}
+
 /* Fallback for raw text with newlines */
 .prose div {
     white-space: pre-line;
