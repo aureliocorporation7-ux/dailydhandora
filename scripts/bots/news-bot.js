@@ -635,10 +635,10 @@ async function processAndSave(rawHeadline, rawBody, sourceUrl, sourceName, setti
     const imageUrl = imageResult.url;
     const imageType = imageResult.type; // 'ai_generated' | 'stock' | 'card' | 'fallback'
 
-    // 🎴 GENERATE WHATSAPP SHARE CARD (Viral Feature)
-    // Only generate separate card if image is clean (not already a card)
+    // 🎴 GENERATE WHATSAPP SHARE CARD (Optional - Admin Toggleable)
+    // Only generate separate card if enabled by Admin and image is not already a card
     let shareCardUrl = null;
-    if (imageType !== 'card') {
+    if (imageType !== 'card' && settings.enableShareCards === true) {
         try {
             console.log("     🎨 [News Bot] Generating Viral News Card...");
             const cardBuffer = await newsCardGen.generateNewsCard(imageUrl, cleanHeadline);
@@ -649,10 +649,13 @@ async function processAndSave(rawHeadline, rawBody, sourceUrl, sourceName, setti
         } catch (e) {
             console.error(`     ⚠️ [News Bot] Card Gen Failed: ${e.message}`);
         }
-    } else {
+    } else if (imageType === 'card') {
         // If image IS a card, use it as shareCard too
         shareCardUrl = imageUrl;
         console.log("     ℹ️ [News Bot] Image is already a card, using as shareCardUrl");
+    } else {
+        shareCardUrl = imageUrl;
+        console.log("     ⏭️ [News Bot] Separate Share Card disabled by Admin, reusing imageUrl");
     }
 
     const articleData = {

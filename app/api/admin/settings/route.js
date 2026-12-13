@@ -10,6 +10,7 @@ export async function GET() {
       botMode: 'auto',
       imageGenEnabled: true,
       enableAIImages: true, // Default: AI images enabled
+      enableShareCards: false, // Default: Separate share card uploads disabled to save bandwidth
       enableAudioGen: true,
       enablePaidAudio: true, // Default: Paid audio (ElevenLabs) enabled
       useLocalAudioOnly: false, // Default: Cloud/Server TTS enabled
@@ -26,6 +27,7 @@ export async function GET() {
         botMode: docData.botMode || 'auto',
         imageGenEnabled: docData.imageGenEnabled !== false,
         enableAIImages: docData.enableAIImages !== false, // Default true
+        enableShareCards: docData.enableShareCards === true, // Opt-in: separate share card uploads
         enableAudioGen: docData.enableAudioGen !== false,
         enablePaidAudio: docData.enablePaidAudio !== false, // Default true
         useLocalAudioOnly: docData.useLocalAudioOnly || false,
@@ -61,6 +63,10 @@ export async function POST(request) {
 
     if (typeof body.enableAIImages !== 'undefined') {
       updateData.enableAIImages = body.enableAIImages;
+    }
+
+    if (typeof body.enableShareCards !== 'undefined') {
+      updateData.enableShareCards = Boolean(body.enableShareCards);
     }
 
     if (typeof body.enableAudioGen !== 'undefined') {

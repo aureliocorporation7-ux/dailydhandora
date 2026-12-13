@@ -29,7 +29,8 @@ import {
   Clock,
   TrendingUp,
   Brain,
-  Smartphone
+  Smartphone,
+  Share2
 } from 'lucide-react';
 import PromptEditor from '../components/PromptEditor';
 import BotStatusPanel from '../components/BotStatusPanel';
@@ -53,6 +54,7 @@ function DashboardContent() {
   const [mode, setMode] = useState('loading');
   const [imageGen, setImageGen] = useState(true);
   const [enableAIImages, setEnableAIImages] = useState(true);
+  const [enableShareCards, setEnableShareCards] = useState(false);
   const [audioGen, setAudioGen] = useState(true);
   const [enablePaidAudio, setEnablePaidAudio] = useState(true);
   const [useLocalAudioOnly, setUseLocalAudioOnly] = useState(false);
@@ -105,6 +107,7 @@ function DashboardContent() {
       setMode(data.botMode);
       setImageGen(data.imageGenEnabled);
       setEnableAIImages(data.enableAIImages !== false); // Default true
+      setEnableShareCards(data.enableShareCards === true); // Default false to save outbound bandwidth
       setAudioGen(data.enableAudioGen);
       setEnablePaidAudio(data.enablePaidAudio !== false); // Default true
       setUseLocalAudioOnly(data.useLocalAudioOnly || false);
@@ -217,6 +220,22 @@ function DashboardContent() {
       });
     } catch (error) {
       setEnableAIImages(!newState);
+      alert('Failed to update settings');
+    }
+  };
+
+  const toggleShareCards = async () => {
+    const newState = !enableShareCards;
+    setEnableShareCards(newState);
+    try {
+      const res = await fetch('/api/admin/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enableShareCards: newState }),
+      });
+      if (!res.ok) throw new Error('Request failed');
+    } catch (error) {
+      setEnableShareCards(!newState);
       alert('Failed to update settings');
     }
   };
@@ -577,6 +596,21 @@ function DashboardContent() {
               </span>
               <div className={`w-12 h-6 rounded-full p-0.5 transition-all duration-200 ${enableAIImages ? 'bg-indigo-500' : 'bg-slate-700'}`}>
                 <div className={`w-5 h-5 bg-white rounded-full shadow-md transition-transform duration-200 ${enableAIImages ? 'translate-x-6' : 'translate-x-0'}`} />
+              </div>
+            </button>
+
+            <button
+              onClick={toggleShareCards}
+              className="w-full flex items-center justify-between px-4 py-4 hover:bg-white/5 rounded-xl transition-all active:scale-[0.98]"
+              aria-label={`Toggle separate share cards ${enableShareCards ? 'off' : 'on'}`}
+              title="Generate & upload separate WhatsApp share card images (OFF saves Render & ImgBB bandwidth)"
+            >
+              <span className="flex items-center gap-3 text-slate-400">
+                <Share2 size={18} />
+                Share Cards
+              </span>
+              <div className={`w-12 h-6 rounded-full p-0.5 transition-all duration-200 ${enableShareCards ? 'bg-cyan-500' : 'bg-slate-700'}`}>
+                <div className={`w-5 h-5 bg-white rounded-full shadow-md transition-transform duration-200 ${enableShareCards ? 'translate-x-6' : 'translate-x-0'}`} />
               </div>
             </button>
 

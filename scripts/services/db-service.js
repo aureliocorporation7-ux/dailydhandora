@@ -187,6 +187,7 @@ async function getBotSettings() {
                 botMode: botMode,
                 isBotActive: botMode !== 'off',
                 enableImageGen: data.imageGenEnabled !== false,
+                enableShareCards: data.enableShareCards === true, // Opt-in separate WhatsApp/Edu card uploads to save outbound bandwidth
                 enableAudioGen: data.enableAudioGen !== false, // Default true if undefined
                 enablePaidAudio: data.enablePaidAudio !== false, // Respect Paid Audio toggle
                 useLocalAudioOnly: data.useLocalAudioOnly || false,
@@ -203,6 +204,7 @@ async function getBotSettings() {
         botMode: 'auto',
         isBotActive: true,
         enableImageGen: true,
+        enableShareCards: false,
         enableAudioGen: true,
         enablePaidAudio: true,
         useLocalAudioOnly: false,

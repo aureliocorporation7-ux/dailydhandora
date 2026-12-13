@@ -205,11 +205,45 @@ function svgToPng(svgString, width = 1200) {
     return resvg.render().asPng();
 }
 
+const CARD_JPEG_OPTIONS = { quality: 80, mozjpeg: true };
+
+/**
+ * Loads and resizes the DailyDhandora logo if LOGO_PATH exists.
+ */
+async function loadResizedLogo(targetWidth) {
+    if (!LOGO_PATH || !fs.existsSync(LOGO_PATH)) return null;
+    return await sharp(LOGO_PATH).resize(targetWidth).toBuffer();
+}
+
+/**
+ * Compresses any card raster buffer to quality-80 JPEG to minimize outbound upload bandwidth.
+ */
+async function encodeCardJpeg(inputBuffer, { resize = null, compositeOps = [] } = {}) {
+    let pipeline = sharp(inputBuffer);
+    if (resize) {
+        pipeline = pipeline.resize(resize.width, resize.height);
+    }
+    if (compositeOps.length > 0) {
+        pipeline = pipeline.composite(compositeOps);
+    }
+    return await pipeline.jpeg(CARD_JPEG_OPTIONS).toBuffer();
+}
+
+/**
+ * Composites an optional logo onto a Satori SVG and outputs a compressed JPEG buffer.
+ */
+async function renderSatoriCardJpeg(svgString, width, { logoWidth = 120, logoTop = 10, logoLeft = 20 } = {}) {
+    const pngBuffer = svgToPng(svgString, width);
+    const logoBuffer = await loadResizedLogo(logoWidth);
+    const compositeOps = logoBuffer ? [{ input: logoBuffer, top: logoTop, left: logoLeft }] : [];
+    return await encodeCardJpeg(pngBuffer, { compositeOps });
+}
+
 /**
  * 🎴 Generates a "Breaking News" card.
  * @param {string} imageUrl - The background image URL.
  * @param {string} headline - The Hindi headline.
- * @returns {Promise<Buffer>} - The generated image buffer.
+ * @returns {Promise<Buffer>} - The generated JPEG image buffer.
  */
 async function generateNewsCard(imageUrl, headline) {
     try {
@@ -217,7 +251,7 @@ async function generateNewsCard(imageUrl, headline) {
         const fonts = getSatoriFonts();
 
         // 1. Download Background Image
-        const inputImageBuffer = (await axios({ url: imageUrl, responseType: 'arraybuffer' })).data;
+        const inputImageBuffer = (await axios({ url: imageUrl, responseType: 'arraybuffer', timeout: 15000 })).data;
 
         // 2. Prepare Dimensions
         const width = 1200;
@@ -283,12 +317,9 @@ async function generateNewsCard(imageUrl, headline) {
         const overlayPngBuffer = svgToPng(overlaySvg, width);
 
         // 6. Load Logo (if exists)
-        let logoBuffer = null;
-        if (fs.existsSync(LOGO_PATH)) {
-            logoBuffer = await sharp(LOGO_PATH).resize(150).toBuffer();
-        }
+        const logoBuffer = await loadResizedLogo(150);
 
-        // 7. Composite everything using Sharp
+        // 7. Composite everything using Sharp & export compressed JPEG
         const compositeOps = [
             { input: Buffer.from(overlayPngBuffer), top: 0, left: 0 }
         ];
@@ -297,11 +328,10 @@ async function generateNewsCard(imageUrl, headline) {
             compositeOps.push({ input: logoBuffer, top: 20, left: width - 170 });
         }
 
-        return await sharp(inputImageBuffer)
-            .resize(width, height)
-            .composite(compositeOps)
-            .png()
-            .toBuffer();
+        return await encodeCardJpeg(inputImageBuffer, {
+            resize: { width, height },
+            compositeOps
+        });
 
     } catch (e) {
         console.error("❌ [Card Gen] Error:", e);
@@ -427,23 +457,8 @@ async function generateMandiCard(rates, date) {
             { width, height, fonts }
         );
 
-        // Convert SVG to PNG
-        const pngBuffer = svgToPng(svg, width);
-
-        // Composite Logo if available
-        let logoBuffer = null;
-        if (fs.existsSync(LOGO_PATH)) {
-            logoBuffer = await sharp(LOGO_PATH).resize(120).toBuffer();
-        }
-
-        if (logoBuffer) {
-            return await sharp(pngBuffer)
-                .composite([{ input: logoBuffer, top: 10, left: 20 }])
-                .png()
-                .toBuffer();
-        }
-
-        return Buffer.from(pngBuffer);
+        // Render SVG to compressed JPEG with optional Logo
+        return await renderSatoriCardJpeg(svg, width, { logoWidth: 120, logoTop: 10, logoLeft: 20 });
 
     } catch (e) {
         console.error("❌ [Mandi Card] Error:", e);
@@ -559,8 +574,8 @@ async function generateEduCard(headline, date) {
             console.warn('  ⚠️ [Canvas] Logo file not found');
         }
 
-        // Return PNG buffer
-        return canvas.toBuffer('image/png');
+        // Compress Canvas output to quality-80 JPEG via Sharp
+        return await encodeCardJpeg(canvas.toBuffer('image/png'));
 
     } catch (e) {
         console.error("❌ [Edu Card Canvas] Error:", e);
@@ -713,23 +728,8 @@ async function generateEduCardSatori(headline, date) {
             { width, height, fonts }
         );
 
-        // Convert SVG to PNG
-        const pngBuffer = svgToPng(svg, width);
-
-        // Composite Logo if available
-        let logoBuffer = null;
-        if (fs.existsSync(LOGO_PATH)) {
-            logoBuffer = await sharp(LOGO_PATH).resize(120).toBuffer();
-        }
-
-        if (logoBuffer) {
-            return await sharp(pngBuffer)
-                .composite([{ input: logoBuffer, top: 10, left: 20 }])
-                .png()
-                .toBuffer();
-        }
-
-        return Buffer.from(pngBuffer);
+        // Render SVG to compressed JPEG with optional Logo
+        return await renderSatoriCardJpeg(svg, width, { logoWidth: 120, logoTop: 10, logoLeft: 20 });
 
     } catch (e) {
         console.error("❌ [Edu Card Satori] Error:", e);

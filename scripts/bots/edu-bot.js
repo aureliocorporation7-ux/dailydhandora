@@ -378,12 +378,11 @@ async function processEduData(rawHeadline, rawBody, sourceUrl, settings, targetC
     const imageType = imageResult.type;
     const shareCardUrl = imageResult.type === 'card' ? imageUrl : null;
 
-    // If not already a card, try to generate one for WhatsApp
-    // Edu Card logic remains same
+    // Generate separate WhatsApp Edu Card only when Admin Share Cards toggle is ON (or if no imageUrl exists)
     let finalShareCardUrl = shareCardUrl;
-    if (!shareCardUrl) {
+    if (!shareCardUrl && (settings.enableShareCards === true || !imageUrl)) {
         try {
-            console.log(`     🎨 [Edu Bot] Generating Edu Card (WhatsApp MUST)...`);
+            console.log(`     🎨 [Edu Bot] Generating Edu Card...`);
             const cardBuffer = await newsCardGen.generateEduCard(aiData.headline, aiData.date || todayYMD);
             if (cardBuffer) {
                 finalShareCardUrl = await imageGen.uploadToImgBB(cardBuffer);
@@ -394,9 +393,11 @@ async function processEduData(rawHeadline, rawBody, sourceUrl, settings, targetC
         } catch (e) {
             console.error(`     ⚠️ [Edu Bot] Card Gen Failed: ${e.message}`);
         }
-    } else {
+    } else if (shareCardUrl) {
         finalShareCardUrl = shareCardUrl;
         console.log("     ℹ️ [Edu Bot] Card already generated via fallback system");
+    } else {
+        console.log("     ⏭️ [Edu Bot] Separate Edu Share Card disabled by Admin, reusing category imageUrl");
     }
 
     // 3. SAVE (Using verified category)
