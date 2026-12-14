@@ -1,6 +1,15 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/firebase';
+import { getOrSetCache, deleteCacheKeys, deleteCacheByPrefix } from '@/lib/serverCache';
 import bloggerService from '@/scripts/services/blogger-service';
+import dbService from '@/scripts/services/db-service';
+
+function invalidateArticleCaches(id = null) {
+  const keys = ['home:articles', 'page:mandi-bhav', 'sitemap:articles', 'analytics:global-metrics'];
+  if (id) keys.push(`article:${id}`);
+  deleteCacheKeys(keys);
+  ['latest-news:', 'api-articles:', 'category:', 'admin-articles:', 'related:', 'sitemap:news:'].forEach(deleteCacheByPrefix);
+}
 
 // GET: List articles (filtered by status)
 export async function GET(request) {
@@ -8,25 +17,25 @@ export async function GET(request) {
   const status = searchParams.get('status'); // 'draft' or 'published'
 
   try {
-    let query = db.collection('articles').orderBy('createdAt', 'desc').limit(50);
+    const articles = await getOrSetCache(`admin-articles:${status || 'all'}`, 30 * 1000, async () => {
+      let query = db.collection('articles').orderBy('createdAt', 'desc').limit(50);
 
-    // Only apply status filter if provided
-    if (status) {
-      query = query.where('status', '==', status);
-    }
+      if (status) {
+        query = query.where('status', '==', status);
+      }
 
-    const snapshot = await query.get();
-    const articles = snapshot.docs.map(doc => {
-      const data = doc.data();
-      return {
-        id: doc.id,
-        ...data,
-        // Safely convert Timestamp to ISO string
-        createdAt: data.createdAt?.toDate ? data.createdAt.toDate().toISOString() : new Date().toISOString(),
-        updatedAt: data.updatedAt?.toDate ? data.updatedAt.toDate().toISOString() : null,
-        publishedAt: data.publishedAt?.toDate ? data.publishedAt.toDate().toISOString() : null,
-        audioGeneratedAt: data.audioGeneratedAt?.toDate ? data.audioGeneratedAt.toDate().toISOString() : null,
-      };
+      const snapshot = await query.get();
+      return snapshot.docs.map(doc => {
+        const data = doc.data();
+        return {
+          id: doc.id,
+          ...data,
+          createdAt: data.createdAt?.toDate ? data.createdAt.toDate().toISOString() : new Date().toISOString(),
+          updatedAt: data.updatedAt?.toDate ? data.updatedAt.toDate().toISOString() : null,
+          publishedAt: data.publishedAt?.toDate ? data.publishedAt.toDate().toISOString() : null,
+          audioGeneratedAt: data.audioGeneratedAt?.toDate ? data.audioGeneratedAt.toDate().toISOString() : null,
+        };
+      });
     });
 
     return NextResponse.json({ articles });
@@ -60,14 +69,18 @@ export async function POST(request) {
     };
 
     const docRef = await db.collection('articles').add(newArticle);
+    invalidateArticleCaches(docRef.id);
 
-    // 🚀 BLOGGER AUTO-POST: Publish if manually created as published
+    // 🚀 BLOGGER AUTO-POST + INSTANT WHATSAPP WEBHOOK: Publish if manually created as published
     if (newArticle.status === 'published') {
+      let bloggerInfo = null;
       try {
-        await bloggerService.publishToBlogger(newArticle, docRef.id, db);
+        bloggerInfo = await bloggerService.publishToBlogger(newArticle, docRef.id, db);
       } catch (bloggerErr) {
         console.error('⚠️ [Blogger Admin Post Error]:', bloggerErr.message);
       }
+      const botSettings = await dbService.getBotSettings();
+      void dbService.notifyWhatsAppWebhook(newArticle, docRef.id, bloggerInfo?.bloggerPostUrl, botSettings.sendTrafficToWebsite);
     }
 
     return NextResponse.json({ success: true, id: docRef.id });
@@ -88,13 +101,16 @@ export async function PUT(request) {
         status: 'published',
         publishedAt: new Date()
       });
+      invalidateArticleCaches(id);
 
-      // 🚀 BLOGGER AUTO-POST: Publish article
+      // 🚀 BLOGGER AUTO-POST + INSTANT WHATSAPP WEBHOOK: Publish article
       try {
         const doc = await db.collection('articles').doc(id).get();
         if (doc.exists) {
           const articleData = doc.data();
-          await bloggerService.publishToBlogger({ ...articleData, status: 'published' }, id, db);
+          const bloggerInfo = await bloggerService.publishToBlogger({ ...articleData, status: 'published' }, id, db);
+          const botSettings = await dbService.getBotSettings();
+          void dbService.notifyWhatsAppWebhook(articleData, id, bloggerInfo?.bloggerPostUrl || articleData.bloggerPostUrl, botSettings.sendTrafficToWebsite);
         }
       } catch (bloggerErr) {
         console.error('⚠️ [Blogger Admin Publish Error]:', bloggerErr.message);
@@ -112,6 +128,7 @@ export async function PUT(request) {
         category,
         updatedAt: new Date()
       });
+      invalidateArticleCaches(id);
 
       // 🚀 BLOGGER AUTO-POST: Sync changes if published
       try {
@@ -144,6 +161,7 @@ export async function DELETE(request) {
     if (!id) return NextResponse.json({ error: 'ID required' }, { status: 400 });
 
     await db.collection('articles').doc(id).delete();
+    invalidateArticleCaches(id);
     return NextResponse.json({ success: true });
   } catch (error) {
     return NextResponse.json({ error: error.message }, { status: 500 });

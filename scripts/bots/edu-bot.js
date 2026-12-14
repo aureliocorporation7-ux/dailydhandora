@@ -8,6 +8,27 @@ const topicCache = require('../services/topic-cache');
 const { getCategoryFallback } = require('../../lib/stockImages');
 const { isFresh, getISTDate } = require('../../lib/dateUtils');
 
+const EDU_SKIPPED_TTL_MS = 3 * 60 * 60 * 1000;
+const eduSkippedUrls = new Map();
+
+function isEduRecentlySkipped(url) {
+    const ts = eduSkippedUrls.get(url);
+    if (!ts) return false;
+    if (Date.now() - ts > EDU_SKIPPED_TTL_MS) {
+        eduSkippedUrls.delete(url);
+        return false;
+    }
+    return true;
+}
+
+function markEduSkipped(url) {
+    if (eduSkippedUrls.size >= 300) {
+        const oldest = eduSkippedUrls.keys().next().value;
+        if (oldest !== undefined) eduSkippedUrls.delete(oldest);
+    }
+    eduSkippedUrls.set(url, Date.now());
+}
+
 const BHASKAR_HEADERS = {
     'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
     'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8',
@@ -201,6 +222,7 @@ async function run() {
 
             // Process discovered links
             for (const link of potentialLinks) {
+                if (isEduRecentlySkipped(link)) continue;
                 const isDuplicate = await dbService.checkDuplicate('articles', 'sourceUrl', link);
                 if (isDuplicate) continue;
 
@@ -211,6 +233,7 @@ async function run() {
                     // 🛑 DATE FRESHNESS CHECK (Shared Logic)
                     if (article.publishedTime && !isFresh(article.publishedTime)) {
                         console.log(`     📅 [Edu Bot] Skipping OLD news from ${article.publishedTime}`);
+                        markEduSkipped(link);
                         continue;
                     }
 
@@ -222,6 +245,7 @@ async function run() {
                     if (hasForbiddenKeyword) {
                         const matched = forbiddenKeywords.find(k => contentCheck.includes(k));
                         console.log(`     🚫 [Edu Bot] BLACKLIST REJECT: Found "${matched}" - Skipping crime/irrelevant news.`);
+                        markEduSkipped(link);
                         continue;
                     }
 
@@ -232,6 +256,7 @@ async function run() {
                         if (!hasEduWhitelist) {
                             const matchedLoc = blacklistedLocations.find(loc => contentCheck.includes(loc));
                             console.log(`     🚫 [Edu Bot] LOCATION REJECT: "${matchedLoc}" found without Shiksha Mantri/Nideshalaya context.`);
+                            markEduSkipped(link);
                             continue;
                         }
                     }
@@ -245,6 +270,7 @@ async function run() {
                     if (hasOtherState && !isRajasthan) {
                         const matchedState = geoBlacklistStates.find(s => contentCheck.includes(s));
                         console.log(`     🚫 [Edu Bot] GEO-REJECT: Found "${matchedState}" without Rajasthan context.`);
+                        markEduSkipped(link);
                         continue;
                     }
 
@@ -252,6 +278,7 @@ async function run() {
                     const { isDuplicate, originalSource } = await topicCache.checkRecentTopic(article.headline, 'edu-bot', 4);
                     if (isDuplicate) {
                         console.log(`     ⏭️ [Edu Bot] DUPLICATE: Already posted by ${originalSource}. Skipping.`);
+                        markEduSkipped(link);
                         continue;
                     }
 
@@ -267,7 +294,10 @@ async function run() {
                         if (success) processedCount++;
                     } else {
                         console.log("     ⚠️ [Edu Bot] Rejected: Content not explicitly Rajasthan focused.");
+                        markEduSkipped(link);
                     }
+                } else {
+                    markEduSkipped(link);
                 }
 
                 if (processedCount >= 2) break;

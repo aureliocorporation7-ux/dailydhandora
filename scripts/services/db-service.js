@@ -6,11 +6,13 @@ if (process.env.CI) {
 
 const { db, admin } = require('../../lib/firebase');
 const bloggerService = require('./blogger-service');
-const { deleteCacheKeys } = require('../../lib/serverCache');
+const { getOrSetCache, deleteCacheKeys, deleteCacheByPrefix } = require('../../lib/serverCache');
 
 // Process-level bounded cache of confirmed duplicate field values to avoid redundant queries
-const MAX_SEEN_CACHE = 500;
+const MAX_SEEN_CACHE = 2000;
 const seenFieldCache = new Map();
+let duplicateCacheWarmed = false;
+let duplicateWarmPromise = null;
 
 function getSeenCacheKey(collectionName, field, value) {
     return `${collectionName}:${field}:${value}`;
@@ -27,6 +29,54 @@ function markSeen(collectionName, field, value) {
 }
 
 /**
+ * Warms duplicate cache once per boot from the newest 150 articles (sourceUrl + headline)
+ * so recurring NewsBot/EduBot/APIBot/SchemeBot runs make near-zero checkDuplicate queries.
+ */
+async function warmDuplicateCache() {
+    if (duplicateCacheWarmed) return;
+    if (duplicateWarmPromise) return duplicateWarmPromise;
+    if (!db || typeof db.collection !== 'function') return;
+
+    duplicateWarmPromise = (async () => {
+        try {
+            const snap = await db.collection('articles')
+                .orderBy('createdAt', 'desc')
+                .limit(150)
+                .select('sourceUrl', 'headline')
+                .get();
+
+            snap.docs.forEach(doc => {
+                const data = doc.data();
+                if (data.sourceUrl) markSeen('articles', 'sourceUrl', data.sourceUrl);
+                if (data.headline) markSeen('articles', 'headline', data.headline);
+            });
+            duplicateCacheWarmed = true;
+            console.log(`     🧠 [DB] Pre-warmed dedup cache with ${snap.size} recent articles.`);
+        } catch (err) {
+            console.warn(`     ⚠️ [DB] Dedup pre-warm skipped: ${err.message}`);
+        } finally {
+            duplicateWarmPromise = null;
+        }
+    })();
+
+    return duplicateWarmPromise;
+}
+
+function invalidateArticleFeedCaches(docId = null) {
+    const keys = [
+        'home:articles',
+        'page:mandi-bhav',
+        'mandi:live-rates',
+        'sitemap:articles',
+        'analytics:global-metrics',
+        'recent:headlines'
+    ];
+    if (docId) keys.push(`article:${docId}`);
+    deleteCacheKeys(keys);
+    ['latest-news:', 'api-articles:', 'category:', 'admin-articles:', 'related:', 'sitemap:news:'].forEach(deleteCacheByPrefix);
+}
+
+/**
  * Checks if a document exists in a collection based on a field value.
  * @param {string} collectionName - 'articles', 'schemes', etc.
  * @param {string} field - The field to check (e.g., 'slug', 'sourceUrl', 'headline').
@@ -35,6 +85,11 @@ function markSeen(collectionName, field, value) {
  */
 async function checkDuplicate(collectionName, field, value) {
     if (!value) return false;
+
+    if (collectionName === 'articles' && !duplicateCacheWarmed) {
+        await warmDuplicateCache();
+    }
+
     const cacheKey = getSeenCacheKey(collectionName, field, value);
     if (seenFieldCache.has(cacheKey)) {
         return true;
@@ -98,10 +153,68 @@ async function updateDocument(collectionName, docId, partialData) {
         }, { merge: true });
         if (partialData.sourceUrl) markSeen(collectionName, 'sourceUrl', partialData.sourceUrl);
         if (partialData.headline) markSeen(collectionName, 'headline', partialData.headline);
+        if (collectionName === 'articles') invalidateArticleFeedCaches(docId);
         console.log(`✅ [DB] Updated ${collectionName}/${docId}`);
         return true;
     } catch (error) {
         console.error(`❌ [DB] Update failed for ${collectionName}/${docId}:`, error.message);
+        return false;
+    }
+}
+
+function stripHtmlSummary(html = '') {
+    const cleanText = String(html).replace(/<[^>]*>?/gm, ' ').replace(/\s+/g, ' ').trim();
+    return cleanText ? `${cleanText.split(' ').slice(0, 25).join(' ')}...` : '';
+}
+
+const CATEGORY_KEY_MAP = {
+    'मंडी भाव': 'mandi',
+    'नागौर न्यूज़': 'news',
+    'शिक्षा विभाग': 'education',
+    'सरकारी योजना': 'schemes',
+    'भर्ती व रिजल्ट': 'jobs'
+};
+
+/**
+ * Fires a lightweight non-blocking push webhook to whatsapp-bot-2 when a published article is saved.
+ * Uses the exact same URL resolution rule (Blogger vs Website) as /api/latest-news so bot dedup matches 100%.
+ */
+async function notifyWhatsAppWebhook(articleData, articleId, bloggerPostUrl = null, sendTrafficToWebsite = false) {
+    const webhookUrl = process.env.WHATSAPP_WEBHOOK_URL;
+    if (!webhookUrl || !articleData || !articleId) return false;
+
+    const axios = require('axios');
+    const baseUrl = (process.env.NEXT_PUBLIC_BASE_URL || 'https://dailydhandora.in').replace(/\/$/, '');
+    const resolvedUrl = (!sendTrafficToWebsite && bloggerPostUrl)
+        ? bloggerPostUrl
+        : `${baseUrl}/article/${articleId}`;
+
+    const payload = {
+        id: articleId,
+        headline: articleData.headline || 'No Title',
+        url: resolvedUrl,
+        category: articleData.category || 'नागौर न्यूज़',
+        categoryKey: CATEGORY_KEY_MAP[articleData.category] || 'other',
+        summary: stripHtmlSummary(articleData.content || ''),
+        imageUrl: articleData.imageUrl || '',
+        shareCardUrl: articleData.shareCardUrl || articleData.imageUrl || '',
+        publishedAt: new Date().toISOString()
+    };
+
+    const headers = { 'Content-Type': 'application/json' };
+    if (process.env.WHATSAPP_WEBHOOK_SECRET) {
+        headers['x-webhook-secret'] = process.env.WHATSAPP_WEBHOOK_SECRET;
+        headers['x-admin-key'] = process.env.WHATSAPP_WEBHOOK_SECRET;
+    }
+
+    try {
+        // Allow up to 55s so a sleeping Render Free bot instance has time to wake up and accept the webhook
+        await axios.post(webhookUrl, payload, { headers, timeout: 55000 });
+        console.log(`     📲 [Webhook] Pushed new article (${articleId}) to WhatsApp bot.`);
+        return true;
+    } catch (err) {
+        const status = err.response?.status ? `HTTP ${err.response.status}` : err.message;
+        console.warn(`     ⚠️ [Webhook] Push to WhatsApp bot skipped/failed (${status}) — bot fallback polling will pick it up.`);
         return false;
     }
 }
@@ -151,22 +264,23 @@ async function saveDocument(collectionName, data, docId = null, options = {}) {
                 await db.collection(collectionName).doc(docId).set(finalData, { merge: true });
                 if (finalData.sourceUrl) markSeen(collectionName, 'sourceUrl', finalData.sourceUrl);
                 if (finalData.headline) markSeen(collectionName, 'headline', finalData.headline);
+                if (collectionName === 'articles') invalidateArticleFeedCaches(docId);
                 console.log(`✅ [DB] Document saved to ${collectionName}/${docId} (attempt ${attempt}/${maxRetries})`);
                 
-                // 🚀 BLOGGER AUTO-POST: Trigger if it's a published article AND Blogger sync is enabled
+                // 🚀 BLOGGER AUTO-POST + INSTANT WHATSAPP WEBHOOK (Published articles only)
                 if (collectionName === 'articles' && finalData.status === 'published') {
+                    const botSettings = await getBotSettings();
+                    let bloggerInfo = null;
                     try {
-                        // 🛡️ Check admin toggle before posting
-                        const settingsDoc = await db.collection('settings').doc('global').get();
-                        const bloggerEnabled = settingsDoc.exists ? settingsDoc.data().enableBloggerSync !== false : true;
-                        if (bloggerEnabled) {
-                            await bloggerService.publishToBlogger(finalData, docId || docRef.id, db);
+                        if (botSettings.enableBloggerSync !== false) {
+                            bloggerInfo = await bloggerService.publishToBlogger(finalData, docId, db);
                         } else {
                             console.log('⏭️ [Blogger] Skipped: Blogger Sync disabled by Admin.');
                         }
                     } catch (err) {
                         console.error('⚠️ [Blogger Hook Error]:', err.message);
                     }
+                    void notifyWhatsAppWebhook(finalData, docId, bloggerInfo?.bloggerPostUrl, botSettings.sendTrafficToWebsite);
                 }
                 
                 return docId;
@@ -174,21 +288,23 @@ async function saveDocument(collectionName, data, docId = null, options = {}) {
                 const docRef = await db.collection(collectionName).add(finalData);
                 if (finalData.sourceUrl) markSeen(collectionName, 'sourceUrl', finalData.sourceUrl);
                 if (finalData.headline) markSeen(collectionName, 'headline', finalData.headline);
+                if (collectionName === 'articles') invalidateArticleFeedCaches(docRef.id);
                 console.log(`✅ [DB] Document saved to ${collectionName}/${docRef.id} (attempt ${attempt}/${maxRetries})`);
                 
-                // 🚀 BLOGGER AUTO-POST: Trigger if it's a published article AND Blogger sync is enabled
+                // 🚀 BLOGGER AUTO-POST + INSTANT WHATSAPP WEBHOOK (Published articles only)
                 if (collectionName === 'articles' && finalData.status === 'published') {
+                    const botSettings = await getBotSettings();
+                    let bloggerInfo = null;
                     try {
-                        const settingsDoc = await db.collection('settings').doc('global').get();
-                        const bloggerEnabled = settingsDoc.exists ? settingsDoc.data().enableBloggerSync !== false : true;
-                        if (bloggerEnabled) {
-                            await bloggerService.publishToBlogger(finalData, docRef.id, db);
+                        if (botSettings.enableBloggerSync !== false) {
+                            bloggerInfo = await bloggerService.publishToBlogger(finalData, docRef.id, db);
                         } else {
                             console.log('⏭️ [Blogger] Skipped: Blogger Sync disabled by Admin.');
                         }
                     } catch (err) {
                         console.error('⚠️ [Blogger Hook Error]:', err.message);
                     }
+                    void notifyWhatsAppWebhook(finalData, docRef.id, bloggerInfo?.bloggerPostUrl, botSettings.sendTrafficToWebsite);
                 }
                 
                 return docRef.id;
@@ -279,24 +395,38 @@ async function saveDocumentsBatch(collectionName, documents, batchSize = 500) {
  */
 async function getBotSettings() {
     try {
-        // console.log("  ⚙️ [DB Service] Fetching Admin Settings...\"); // Too noisy for every loop? Maybe okay.
-        const doc = await db.collection('settings').doc('global').get();
-        if (doc.exists) {
-            const data = doc.data();
-            const botMode = data.botMode || 'auto';
-            return {
-                botMode: botMode,
-                isBotActive: botMode !== 'off',
-                enableImageGen: data.imageGenEnabled !== false,
-                enableShareCards: data.enableShareCards === true, // Opt-in separate WhatsApp/Edu card uploads to save outbound bandwidth
-                enableAudioGen: data.enableAudioGen !== false, // Default true if undefined
-                enablePaidAudio: data.enablePaidAudio !== false, // Respect Paid Audio toggle
-                useLocalAudioOnly: data.useLocalAudioOnly || false,
-                enableBloggerSync: data.enableBloggerSync !== false, // 🆕 Admin toggle for Blogger
-                articleStatus: botMode === 'manual' ? 'draft' : 'published',
-                enableAI: true // Assumed true as no UI toggle exists yet
-            };
-        }
+        return await getOrSetCache('bot:settings:global', 60 * 1000, async () => {
+            const doc = await db.collection('settings').doc('global').get();
+            if (doc.exists) {
+                const data = doc.data();
+                const botMode = data.botMode || 'auto';
+                return {
+                    botMode: botMode,
+                    isBotActive: botMode !== 'off',
+                    enableImageGen: data.imageGenEnabled !== false,
+                    enableShareCards: data.enableShareCards === true, // Opt-in separate WhatsApp/Edu card uploads to save outbound bandwidth
+                    enableAudioGen: data.enableAudioGen !== false, // Default true if undefined
+                    enablePaidAudio: data.enablePaidAudio !== false, // Respect Paid Audio toggle
+                    useLocalAudioOnly: data.useLocalAudioOnly || false,
+                    enableBloggerSync: data.enableBloggerSync !== false, // 🆕 Admin toggle for Blogger
+                    sendTrafficToWebsite: Boolean(data.sendTrafficToWebsite),
+                    articleStatus: botMode === 'manual' ? 'draft' : 'published',
+                    enableAI: true // Assumed true as no UI toggle exists yet
+                };
+            }
+            return null;
+        }) || {
+            botMode: 'auto',
+            isBotActive: true,
+            enableImageGen: true,
+            enableShareCards: false,
+            enableAudioGen: true,
+            enablePaidAudio: true,
+            useLocalAudioOnly: false,
+            enableBloggerSync: true,
+            articleStatus: 'published',
+            enableAI: true
+        };
     } catch (error) {
         console.error("❌ Error fetching settings:", error.message);
     }
@@ -310,33 +440,36 @@ async function getBotSettings() {
         enablePaidAudio: true,
         useLocalAudioOnly: false,
         enableBloggerSync: true, // 🆕 Default: Blogger ON
+        sendTrafficToWebsite: false,
         articleStatus: 'published',
         enableAI: true
     };
 }
 
 /**
- * 🧠 GOD-LEVEL: Fetches recent headlines for AI duplicate detection.
- * Used to pass headline context to AI so it can semantically detect duplicates.
+ * 🧠 GOD-LEVEL: Fetches recent headlines for AI duplicate detection (cached 5m, invalidated on save).
  * @param {number} hours - Time window in hours (default 6)
  * @param {number} limit - Max headlines to fetch (default 20)
  * @returns {Promise<string[]>} - Array of recent headline strings
  */
 async function getRecentHeadlines(hours = 6, limit = 20) {
     try {
-        const cutoff = new Date(Date.now() - hours * 60 * 60 * 1000);
-        const snapshot = await db.collection('articles')
-            .where('createdAt', '>', cutoff)
-            .orderBy('createdAt', 'desc')
-            .limit(limit)
-            .get();
+        return await getOrSetCache('recent:headlines', 5 * 60 * 1000, async () => {
+            const cutoff = new Date(Date.now() - hours * 60 * 60 * 1000);
+            const snapshot = await db.collection('articles')
+                .where('createdAt', '>', cutoff)
+                .orderBy('createdAt', 'desc')
+                .limit(limit)
+                .select('headline')
+                .get();
 
-        const headlines = snapshot.docs
-            .map(doc => doc.data().headline)
-            .filter(h => h); // Filter out any null/undefined
+            const headlines = snapshot.docs
+                .map(doc => doc.data().headline)
+                .filter(h => h);
 
-        console.log(`     📋 [DB] Fetched ${headlines.length} recent headlines for duplicate check`);
-        return headlines;
+            console.log(`     📋 [DB] Fetched ${headlines.length} recent headlines for duplicate check`);
+            return headlines;
+        });
     } catch (error) {
         console.error(`     ⚠️ [DB] Failed to fetch recent headlines: ${error.message}`);
         return []; // Return empty array on error - AI will just write without duplicate context
@@ -347,12 +480,15 @@ module.exports = {
     db,
     admin,
     checkDuplicate,
+    warmDuplicateCache,
     findDocumentByField,
     saveDocument,
     updateDocument,
     saveDocumentsBatch,
     getBotSettings,
     getRecentHeadlines,
-    invalidateMandiCaches
+    invalidateMandiCaches,
+    invalidateArticleFeedCaches,
+    notifyWhatsAppWebhook
 };
 

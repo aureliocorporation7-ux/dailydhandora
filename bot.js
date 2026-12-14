@@ -85,25 +85,17 @@ setInterval(() => runBotSafe('digest', digestBot), botStatus.digest.intervalMs);
 // 3. 🛡️ THE WATCHDOG (Self-Healing Mechanism)
 // Checks every 5 minutes if any bot is stuck or dead.
 setInterval(() => {
+    if (isGlobalBotRunning) return;
     const now = Date.now();
     console.log(`🐶 [Watchdog] Checking bot health...`);
 
-    // Force unlock if stuck for > 20 mins
-    // (Assuming no single bot run should take 20 mins)
-    // Actually we can check if isGlobalBotRunning is true for too long?
-    // Implementation: Just check lastRun. use tolerance.
-
     Object.keys(botStatus).forEach(key => {
+        if (isGlobalBotRunning) return;
         const bot = botStatus[key];
-        // Tolerance: If 15 minutes past due, assume dead/stuck.
         const tolerance = 15 * 60 * 1000;
 
         if (now - bot.lastRun > (bot.intervalMs + tolerance)) {
-            console.error(`🚨 [Watchdog] CRITICAL: ${bot.name} looks stuck! Last run: ${new Date(bot.lastRun).toLocaleTimeString()}. Force Restarting...`);
-
-            // If the global lock is stuck because a bot crashed without 'finally', fix it.
-            // But we have 'finally', so this is rare.
-            // We'll just try to run it.
+            console.log(`🐶 [Watchdog] Running overdue ${bot.name} (last active ${new Date(bot.lastRun).toLocaleTimeString()})...`);
             runBotSafe(key, { news: newsBot, mandi: mandiBot, scheme: schemeBot, edu: eduBot, api: apiBot, digest: digestBot }[key]);
         }
     });

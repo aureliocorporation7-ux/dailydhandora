@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { AggregateField } from 'firebase-admin/firestore';
 import { db } from '@/lib/firebase';
 import { getISTDateKey, getISTHour } from '@/lib/dateUtils';
+import { getOrSetCache } from '@/lib/serverCache';
 
 export const dynamic = 'force-dynamic'; // Always fetch fresh data
 
@@ -35,20 +36,22 @@ function formatShortDate(dateKey) {
 }
 
 async function getGlobalArticleMetrics(fallbackViews = 0) {
-  const countPromise = db.collection('articles').count().get();
-  const sumPromise = db.collection('articles')
-    .aggregate({ totalViews: AggregateField.sum('views') })
-    .get()
-    .catch((err) => {
-      console.warn('[Analytics] Aggregate sum fallback:', err.message);
-      return null;
-    });
+  return await getOrSetCache('analytics:global-metrics', 10 * 60 * 1000, async () => {
+    const countPromise = db.collection('articles').count().get();
+    const sumPromise = db.collection('articles')
+      .aggregate({ totalViews: AggregateField.sum('views') })
+      .get()
+      .catch((err) => {
+        console.warn('[Analytics] Aggregate sum fallback:', err.message);
+        return null;
+      });
 
-  const [countSnapshot, sumSnapshot] = await Promise.all([countPromise, sumPromise]);
-  const totalArticles = countSnapshot.data().count || 0;
-  const allTimeTotalViews = sumSnapshot ? (sumSnapshot.data().totalViews || 0) : fallbackViews;
+    const [countSnapshot, sumSnapshot] = await Promise.all([countPromise, sumPromise]);
+    const totalArticles = countSnapshot.data().count || 0;
+    const allTimeTotalViews = sumSnapshot ? (sumSnapshot.data().totalViews || 0) : fallbackViews;
 
-  return { totalArticles, allTimeTotalViews };
+    return { totalArticles, allTimeTotalViews };
+  });
 }
 
 export async function GET(request) {

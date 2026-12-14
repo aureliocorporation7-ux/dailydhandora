@@ -105,7 +105,7 @@ export async function POST(request) {
     }
 
     await db.collection('settings').doc('global').set(updateData, { merge: true });
-    deleteCacheKeys(['settings:public', 'settings:showViewCounts', 'settings:trafficTarget', 'tts:settings']);
+    deleteCacheKeys(['settings:public', 'settings:showViewCounts', 'settings:trafficTarget', 'tts:settings', 'bot:settings:global']);
     return NextResponse.json({ success: true, ...updateData });
   } catch (error) {
     return NextResponse.json({ error: error.message }, { status: 500 });

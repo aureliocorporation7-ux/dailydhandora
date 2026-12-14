@@ -14,6 +14,28 @@ const topicCache = require('../services/topic-cache');
 
 const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 
+// Track scraped links already found to be old/irrelevant in-memory (3h TTL) so NewsBot stops re-scraping them every 15m
+const RECENT_SKIPPED_TTL_MS = 3 * 60 * 60 * 1000;
+const recentSkippedUrls = new Map();
+
+function isRecentlySkipped(url) {
+    const ts = recentSkippedUrls.get(url);
+    if (!ts) return false;
+    if (Date.now() - ts > RECENT_SKIPPED_TTL_MS) {
+        recentSkippedUrls.delete(url);
+        return false;
+    }
+    return true;
+}
+
+function markSkippedUrl(url) {
+    if (recentSkippedUrls.size >= 300) {
+        const oldest = recentSkippedUrls.keys().next().value;
+        if (oldest !== undefined) recentSkippedUrls.delete(oldest);
+    }
+    recentSkippedUrls.set(url, Date.now());
+}
+
 // ========================================== 
 // 0. CORE: FAULT-TOLERANT SCRAPING HELPER
 // ========================================== 
@@ -235,11 +257,15 @@ async function fetchBhaskarNews(settings) {
     let mandiArticles = [];
 
     for (const item of targetArticles) {
+        if (isRecentlySkipped(item.link)) continue;
         const isDuplicate = await dbService.checkDuplicate('articles', 'sourceUrl', item.link);
         if (isDuplicate) continue;
 
         const scrapedData = await scrapeBhaskarArticle(item.link);
-        if (!scrapedData) continue;
+        if (!scrapedData) {
+            markSkippedUrl(item.link);
+            continue;
+        }
 
         // 🌾 INTERCEPT: Check if this is actually Mandi Bhav news
         const checkText = (scrapedData.headline + " " + scrapedData.body).toLowerCase();

@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { initializeApp, cert, getApps } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import Image from 'next/image';
+import { getOrSetCache } from '@/lib/serverCache';
 import ArticleMeta from '@/app/components/ArticleMeta';
 import AudioPlayer from '@/app/components/AudioPlayer';
 import ArticleActions from '@/app/components/ArticleActions';
@@ -54,22 +55,24 @@ export async function generateStaticParams() {
 
 const getArticle = cache(async function getArticle(id) {
   try {
-    const db = getFirebaseAdmin();
-    const doc = await db.collection('articles').doc(id).get();
+    return await getOrSetCache(`article:${id}`, 10 * 60 * 1000, async () => {
+      const db = getFirebaseAdmin();
+      const doc = await db.collection('articles').doc(id).get();
 
-    if (!doc.exists) {
-      return null;
-    }
+      if (!doc.exists) {
+        return null;
+      }
 
-    const data = doc.data();
-    return {
-      id: doc.id,
-      ...data,
-      createdAt: data.createdAt?.toDate?.()?.toISOString() || new Date().toISOString(),
-      publishedAt: data.publishedAt?.toDate?.()?.toISOString() || null,
-      updatedAt: data.updatedAt?.toDate?.()?.toISOString() || null,
-      audioGeneratedAt: data.audioGeneratedAt?.toDate?.()?.toISOString() || null,
-    };
+      const data = doc.data();
+      return {
+        id: doc.id,
+        ...data,
+        createdAt: data.createdAt?.toDate?.()?.toISOString() || new Date().toISOString(),
+        publishedAt: data.publishedAt?.toDate?.()?.toISOString() || null,
+        updatedAt: data.updatedAt?.toDate?.()?.toISOString() || null,
+        audioGeneratedAt: data.audioGeneratedAt?.toDate?.()?.toISOString() || null,
+      };
+    });
   } catch (error) {
     console.error('Error fetching article:', error);
     throw error;
@@ -79,17 +82,17 @@ const getArticle = cache(async function getArticle(id) {
 async function getRelatedArticles(category, currentId) {
   if (!category) return [];
   try {
-    const db = getFirebaseAdmin();
-    const snapshot = await db.collection('articles')
-      .where('category', '==', category)
-      .where('status', '==', 'published')
-      .orderBy('createdAt', 'desc')
-      .limit(4)
-      .select('headline', 'imageUrl', 'category', 'createdAt')
-      .get();
+    const categoryArticles = await getOrSetCache(`related:${category}`, 15 * 60 * 1000, async () => {
+      const db = getFirebaseAdmin();
+      const snapshot = await db.collection('articles')
+        .where('category', '==', category)
+        .where('status', '==', 'published')
+        .orderBy('createdAt', 'desc')
+        .limit(4)
+        .select('headline', 'imageUrl', 'category', 'createdAt')
+        .get();
 
-    const articles = snapshot.docs
-      .map(doc => {
+      return snapshot.docs.map(doc => {
         const data = doc.data();
         return {
           id: doc.id,
@@ -98,11 +101,12 @@ async function getRelatedArticles(category, currentId) {
           category: data.category || '',
           createdAt: data.createdAt?.toDate?.()?.toISOString() || new Date().toISOString(),
         };
-      })
+      });
+    });
+
+    return categoryArticles
       .filter(a => a.id !== currentId)
       .slice(0, 3);
-
-    return articles;
   } catch (error) {
     console.error('Error fetching related articles:', error);
     return [];

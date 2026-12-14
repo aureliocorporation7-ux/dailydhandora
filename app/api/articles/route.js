@@ -1,4 +1,5 @@
 import { db } from '@/lib/firebase';
+import { getOrSetCache } from '@/lib/serverCache';
 import { NextResponse } from 'next/server';
 
 export const dynamic = 'force-dynamic';
@@ -7,7 +8,7 @@ const HEADERS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type',
-  'Cache-Control': 'public, max-age=60, s-maxage=60, stale-while-revalidate=30',
+  'Cache-Control': 'public, max-age=120, s-maxage=180, stale-while-revalidate=60',
 };
 
 // Category Mapping (English -> Hindi DB Fields)
@@ -32,7 +33,8 @@ export async function GET(request) {
   try {
     const { searchParams } = new URL(request.url);
     const categoryKey = searchParams.get('category'); // e.g., 'news', 'mandi'
-    const limitParams = parseInt(searchParams.get('limit') || '10');
+    const parsedLimit = parseInt(searchParams.get('limit') || '10', 10);
+    const limitParams = Number.isFinite(parsedLimit) ? Math.min(Math.max(parsedLimit, 1), 25) : 10;
     const lastCreatedAt = searchParams.get('lastCreatedAt'); // ISO string for pagination logic
 
     // 1. Validate Category
@@ -44,57 +46,64 @@ export async function GET(request) {
       );
     }
 
-    // 2. Build Query
-    let query = db.collection('articles')
-      .where('category', '==', hindiCategory)
-      .where('status', '==', 'published')
-      .orderBy('createdAt', 'desc')
-      .limit(limitParams);
-
-    // 3. Apply Pagination (startAfter)
-    if (lastCreatedAt) {
-      const dateCursor = new Date(lastCreatedAt);
-      if (!isNaN(dateCursor.getTime())) {
-        query = query.startAfter(dateCursor);
-      }
-    }
-
-    // 4. Execute Query
-    const snapshot = await query.get();
-
-    // 5. Get Host Protocol (for URLs)
-    const host = request.headers.get('host');
+    const host = request.headers.get('host') || 'dailydhandora.in';
     const protocol = request.headers.get('x-forwarded-proto') || 'https';
     const baseUrl = `${protocol}://${host}`;
 
-    // 6. Transform Data
-    const articles = snapshot.docs.map(doc => {
-      const data = doc.data();
-      const cleanText = data.content
-        ? data.content.replace(/<[^>]*>?/gm, ' ').replace(/\s+/g, ' ').trim()
-        : '';
-      const summary = cleanText.split(' ').slice(0, 25).join(' ') + (cleanText ? '...' : '');
+    const cursorKey = lastCreatedAt || 'start';
+    const rawResult = await getOrSetCache(`api-articles:${categoryKey}:lim${limitParams}:${cursorKey}`, 3 * 60 * 1000, async () => {
+      let query = db.collection('articles')
+        .where('category', '==', hindiCategory)
+        .where('status', '==', 'published')
+        .orderBy('createdAt', 'desc')
+        .limit(limitParams)
+        .select('headline', 'content', 'imageUrl', 'shareCardUrl', 'category', 'createdAt');
+
+      if (lastCreatedAt) {
+        const dateCursor = new Date(lastCreatedAt);
+        if (!isNaN(dateCursor.getTime())) {
+          query = query.startAfter(dateCursor);
+        }
+      }
+
+      const snapshot = await query.get();
+      const items = snapshot.docs.map(doc => {
+        const data = doc.data();
+        const cleanText = data.content
+          ? data.content.replace(/<[^>]*>?/gm, ' ').replace(/\s+/g, ' ').trim()
+          : '';
+        const summary = cleanText.split(' ').slice(0, 25).join(' ') + (cleanText ? '...' : '');
+        const createdAtIso = data.createdAt?.toDate?.()?.toISOString() || new Date().toISOString();
+
+        return {
+          id: doc.id,
+          headline: data.headline || 'No Title',
+          imageUrl: data.imageUrl || '',
+          shareCardUrl: data.shareCardUrl || data.imageUrl || '',
+          summary,
+          category: data.category,
+          categoryKey: REVERSE_MAP[data.category] || 'other',
+          publishedAt: createdAtIso,
+          createdAt: createdAtIso,
+        };
+      });
 
       return {
-        id: doc.id,
-        headline: data.headline || 'No Title',
-        imageUrl: data.imageUrl || '',
-        shareCardUrl: data.shareCardUrl || data.imageUrl || '',
-        summary: summary,
-        url: `${baseUrl}/article/${doc.id}`,
-        category: data.category,
-        categoryKey: REVERSE_MAP[data.category] || 'other',
-        publishedAt: data.createdAt?.toDate?.()?.toISOString() || new Date().toISOString(),
-        createdAt: data.createdAt?.toDate?.()?.toISOString() || new Date().toISOString(), // Important for next cursor
+        items,
+        hasMore: items.length === limitParams,
+        nextCursor: items.length > 0 ? items[items.length - 1].createdAt : null,
       };
     });
 
-    console.log(`[API/Articles] Fetched ${articles.length} for "${hindiCategory}" (After: ${lastCreatedAt || 'Start'})`);
+    const articles = rawResult.items.map(item => ({
+      ...item,
+      url: `${baseUrl}/article/${item.id}`,
+    }));
 
     return NextResponse.json({
       articles,
-      hasMore: articles.length === limitParams, // Simple heuristic
-      nextCursor: articles.length > 0 ? articles[articles.length - 1].createdAt : null
+      hasMore: rawResult.hasMore,
+      nextCursor: rawResult.nextCursor
     }, { headers: HEADERS });
 
   } catch (error) {
